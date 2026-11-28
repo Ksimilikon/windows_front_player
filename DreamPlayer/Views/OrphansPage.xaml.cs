@@ -127,9 +127,9 @@ public sealed partial class OrphansPage : UserControl, ITabPage
     private void Delete_Click(object sender, RoutedEventArgs e) => Delete(Selected());
     private void DeleteAll_Click(object sender, RoutedEventArgs e) => Delete(_shown.ToList());
 
-    private void TrackList_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
+    private void TrackList_ItemClick(object sender, ItemClickEventArgs e)
     {
-        if (Ui.TappedItem<Track>(e) is { } t)
+        if (!Ui.IsSelectionModifierDown() && e.ClickedItem is Track t)
             ShellView.Current?.OpenSong(t);
     }
 

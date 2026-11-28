@@ -218,6 +218,8 @@ public sealed partial class TrackEditorPage : UserControl, ITabPage
 
     // ───────────────────────── events ─────────────────────────
 
+    public void SaveChanges() => Save();
+
     private void Save_Click(object sender, RoutedEventArgs e) => Save();
     private void Cancel_Click(object sender, RoutedEventArgs e) => ShellView.Current?.CloseTab(this);
 

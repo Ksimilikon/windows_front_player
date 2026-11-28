@@ -194,6 +194,12 @@ public sealed partial class SongPage : UserControl, ITabPage
             _p.Start(pool, pool.Tracks, i);
     }
 
+    private void PlayNext_Click(object sender, RoutedEventArgs e)
+    {
+        if (_track is { } track)
+            _p.Enqueue([track], track.Title, next: true);
+    }
+
     private void Edit_Click(object sender, RoutedEventArgs e)
     {
         if (_track is not null)

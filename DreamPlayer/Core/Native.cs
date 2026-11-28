@@ -252,6 +252,8 @@ internal struct FFIPlaylist
     public ulong UpdatedAt;
     public byte HasCreatedAt;
     public ulong CreatedAt;
+    public byte HasDisplayOrder;
+    public long DisplayOrder;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -317,6 +319,14 @@ internal struct FFISyncFile
 }
 
 [StructLayout(LayoutKind.Sequential)]
+internal struct FFISyncItem
+{
+    public CoreApi.SyncItemKind Kind;
+    public long TrackId;
+    public nint Name;
+}
+
+[StructLayout(LayoutKind.Sequential)]
 internal struct FFISyncFiles
 {
     public nint Ptr;
@@ -329,6 +339,9 @@ internal static unsafe partial class Native
 {
     /// resolved as `dream_player.dll` on Windows, `libdream_player.so` on Linux.
     private const string Lib = "dream_player";
+
+    [LibraryImport(Lib, EntryPoint = "idx_set_playlist_display_order", StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial IdxStatus IdxSetPlaylistDisplayOrder(string name, long order);
 
     // ── init / panics ──
 
@@ -590,8 +603,8 @@ internal static unsafe partial class Native
     [LibraryImport(Lib, EntryPoint = "sync_free_bytes")]
     internal static partial void SyncFreeBytes(nint ptr, nuint len);
 
-    [LibraryImport(Lib, EntryPoint = "sync_poll_event")]
-    internal static partial SyncStatus SyncPollEvent(nint session, out FFISyncEvent ev);
+    [LibraryImport(Lib, EntryPoint = "sync_poll_event_details")]
+    internal static partial SyncStatus SyncPollEvent(nint session, out FFISyncEvent ev, out FFIStringList items);
 
     [LibraryImport(Lib, EntryPoint = "sync_finished")]
     [return: MarshalAs(UnmanagedType.U1)]

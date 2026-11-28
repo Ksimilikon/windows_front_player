@@ -11,7 +11,7 @@ namespace DreamPlayer.Views;
 
 public sealed partial class SettingsPage : UserControl, ITabPage
 {
-    private static readonly (string Code, string Name)[] Languages = [("ru", "Русский"), ("en", "English")];
+    private static readonly (string Code, string Name)[] Languages = [("auto", "settings.language_system"), ("ru", "Русский"), ("en", "English")];
 
     private bool _loading = true;
 
@@ -19,8 +19,26 @@ public sealed partial class SettingsPage : UserControl, ITabPage
     {
         InitializeComponent();
         var s = AppSettings.Current;
-        foreach (var (_, name) in Languages)
-            LanguageBox.Items.Add(name);
+        AddTracksToEnd.IsOn = s.AddTracksToPlaylistEnd;
+        ClosePlayedPlaylist.IsOn = s.ClosePlayedPlaylist;
+        RepeatPlaylist.IsOn = Player.Instance.Repeat == RepeatMode.All;
+        FontBox.ItemsSource = new[] { "Terminus", L.T("settings.font_system") };
+        FontBox.SelectedIndex = s.SystemFont ? 1 : 0;
+        FontScaleSlider.Value = FontSettings.Current.Scale;
+        FontScaleLabel.Text = L.F("settings.font_scale_value", FontSettings.Current.Scale);
+        var themes = Appearance.ThemeNames();
+        ThemeBox.ItemsSource = new[] { L.T("settings.theme_dark") }.Concat(themes).ToArray();
+        ThemeBox.SelectedIndex = Array.IndexOf(themes, s.Theme) + 1;
+        BuildPalette();
+        BuildShortcuts();
+        foreach (var path in new[] { App.DataDir, App.ConfigDir, App.CacheDir, App.CoversDir, Appearance.ThemeDirectory, Path.Combine(App.DataDir, "mods") })
+        {
+            var open = new Button { Content = path };
+            open.Click += (_, _) => Ui.OpenPath(path);
+            PathsPanel.Children.Add(open);
+        }
+        foreach (var (code, name) in Languages)
+            LanguageBox.Items.Add(code == "auto" ? L.T(name) : name);
         LanguageBox.SelectedIndex = Math.Max(0, Array.FindIndex(Languages, l => l.Code == s.Language));
         SpeedSlider.Value = s.Speed;
         SyncSpeedText();
@@ -34,7 +52,12 @@ public sealed partial class SettingsPage : UserControl, ITabPage
         _loading = false;
     }
 
-    public void OnClosed() => Library.Instance.Changed -= SyncLibraryInfo;
+    public void OnClosed()
+    {
+        Library.Instance.Changed -= SyncLibraryInfo;
+        if (ShellView.Current is { } shell)
+            shell.CaptureShortcut = null;
+    }
 
     private void LoadDevices()
     {
@@ -98,7 +121,7 @@ public sealed partial class SettingsPage : UserControl, ITabPage
             return;
         AppSettings.Current.Language = code;
         AppSettings.Save();
-        L.Language = code;
+        L.Language = L.ResolveLanguage(code);
         CoreLog.Info("app", $"interface language: {code}");
         // after the current event: the shell (and this page) are replaced.
         DispatcherQueue.TryEnqueue(() => App.Window?.Rebuild(ShellView.SettingsKey));
@@ -176,6 +199,165 @@ public sealed partial class SettingsPage : UserControl, ITabPage
     {
         if (ShellView.Current is { } shell)
             await shell.RemoveInvalidAsync();
+    }
+
+    private void FontScaleSlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
+    {
+        if (_loading)
+            return;
+        FontSettings.Current.Scale = e.NewValue;
+        AppSettings.Current.FontScale = FontSettings.Current.Scale;
+        FontScaleLabel.Text = L.F("settings.font_scale_value", FontSettings.Current.Scale);
+        AppSettings.Save();
+    }
+
+    private void FontBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loading)
+            return;
+        AppSettings.Current.SystemFont = FontBox.SelectedIndex == 1;
+        AppSettings.Save();
+        Appearance.Apply();
+        App.Window?.Rebuild(ShellView.SettingsKey);
+    }
+
+    private void ThemeBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loading || ThemeBox.SelectedIndex < 0)
+            return;
+        AppSettings.Current.Theme = ThemeBox.SelectedIndex == 0 ? "" : (string)ThemeBox.SelectedItem;
+        AppSettings.Save();
+        Appearance.ApplyColors();
+        BuildPalette();
+    }
+
+    private void BuildPalette()
+    {
+        PalettePanel.Children.Clear();
+        var theme = Appearance.ThemeColors();
+        foreach (var (key, fallback) in Appearance.Colors)
+        {
+            var textbox = new TextBox
+            {
+                Header = L.T($"palette.{key}"),
+                Text = Appearance.PaletteValue(key, fallback, theme),
+                Width = 128,
+                HorizontalAlignment = HorizontalAlignment.Left,
+            };
+            textbox.LostFocus += (_, _) =>
+            {
+                if (Ui.ParseColor(textbox.Text) is { } color)
+                {
+                    AppSettings.Current.Palette[key] = Ui.ToHex(color);
+                    AppSettings.Save();
+                    Appearance.ApplyColors();
+                }
+                textbox.Text = Appearance.PaletteValue(key, fallback, theme);
+            };
+            PalettePanel.Children.Add(textbox);
+        }
+        var reset = new Button { Content = L.T("settings.palette_reset") };
+        reset.Click += (_, _) =>
+        {
+            AppSettings.Current.Palette.Clear();
+            AppSettings.Save();
+            Appearance.ApplyColors();
+            BuildPalette();
+        };
+        PalettePanel.Children.Add(reset);
+    }
+
+    private void BuildShortcuts()
+    {
+        ShortcutPanel.Children.Clear();
+        foreach (var entry in Shortcuts.Entries)
+        {
+            var binding = Shortcuts.Get(entry);
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            var enabled = new CheckBox { Content = L.T($"shortcut.{entry.Id}"), IsChecked = binding.Enabled, MinWidth = 200 };
+            var capture = new Button { Content = Shortcuts.Format(binding), MinWidth = 100 };
+            var reset = new Button { Content = L.T("common.reset") };
+            void SaveBinding(ShortcutBinding value)
+            {
+                AppSettings.Current.Shortcuts[entry.Id] = value;
+                AppSettings.Save();
+                capture.Content = Shortcuts.Format(value);
+            }
+            enabled.Click += (_, _) => SaveBinding(Shortcuts.Get(entry) with { Enabled = enabled.IsChecked == true });
+            capture.Click += (_, _) =>
+            {
+                if (ShellView.Current is not { } shell)
+                    return;
+                shell.CaptureShortcut?.Invoke(null);
+                capture.Content = L.T("shortcut.capture");
+                shell.CaptureShortcut = value =>
+                {
+                    if (value is not null)
+                        SaveBinding(value with { Enabled = enabled.IsChecked == true });
+                    else
+                        capture.Content = Shortcuts.Format(Shortcuts.Get(entry));
+                };
+            };
+            reset.Click += (_, _) =>
+            {
+                AppSettings.Current.Shortcuts.Remove(entry.Id);
+                AppSettings.Save();
+                enabled.IsChecked = true;
+                capture.Content = Shortcuts.Format(entry.Default);
+            };
+            row.Children.Add(enabled);
+            row.Children.Add(capture);
+            row.Children.Add(reset);
+            ShortcutPanel.Children.Add(row);
+        }
+        AddVolumeStep("shortcut.volume_step", AppSettings.Current.VolumeStep, value => AppSettings.Current.VolumeStep = value);
+        AddVolumeStep("shortcut.track_volume_step", AppSettings.Current.TrackVolumeStep, value => AppSettings.Current.TrackVolumeStep = value);
+    }
+
+    private void AddVolumeStep(string label, double value, Action<double> save)
+    {
+        var step = new NumberBox
+        {
+            Header = L.T(label), Value = value, Minimum = 1, Maximum = 100,
+            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline,
+            HorizontalAlignment = HorizontalAlignment.Left,
+        };
+        step.FontFamily = Appearance.BodyFont;
+        step.SetBinding(Control.FontSizeProperty, Appearance.FontBinding(15));
+        step.ValueChanged += (_, e) =>
+        {
+            if (!double.IsFinite(e.NewValue))
+                return;
+            save(e.NewValue);
+            AppSettings.Save();
+        };
+        ShortcutPanel.Children.Add(step);
+    }
+
+    private void AddTracksToEnd_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_loading)
+            return;
+        AppSettings.Current.AddTracksToPlaylistEnd = AddTracksToEnd.IsOn;
+        AppSettings.Save();
+    }
+
+    private void ClosePlayedPlaylist_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_loading)
+            return;
+        AppSettings.Current.ClosePlayedPlaylist = ClosePlayedPlaylist.IsOn;
+        AppSettings.Save();
+    }
+
+    private void RepeatPlaylist_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_loading)
+            return;
+        if (RepeatPlaylist.IsOn)
+            Player.Instance.Repeat = RepeatMode.All;
+        else if (Player.Instance.Repeat == RepeatMode.All)
+            Player.Instance.Repeat = RepeatMode.Off;
     }
 
     private void VerboseSwitch_Toggled(object sender, RoutedEventArgs e)

@@ -15,7 +15,6 @@ using System.ComponentModel;
 using DreamPlayer.Core;
 using DreamPlayer.Services;
 using DreamPlayer.Services.Sync;
-using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -30,6 +29,7 @@ public interface ITabPage
 {
     /// the tab was closed: drop subscriptions.
     void OnClosed() { }
+    void SaveChanges() { }
 }
 
 public sealed partial class ShellView : UserControl
@@ -44,15 +44,17 @@ public sealed partial class ShellView : UserControl
     public const string OrphansKey = "orphans";
     public const string SyncKey = "sync";
 
-    private static readonly TimeSpan ToastShort = TimeSpan.FromSeconds(4);
-    private static readonly TimeSpan ToastLong = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan StatusShort = TimeSpan.FromSeconds(4);
+    private static readonly TimeSpan StatusLong = TimeSpan.FromSeconds(10);
 
     private readonly Player _p = Player.Instance;
     private TabViewItem? _lastSelected;
-    private DateTime _toastUntil = DateTime.MaxValue;
-    private bool _seeking;
+    private DateTime _statusUntil = DateTime.MaxValue;
     private bool _syncing;
-    private int _busy;
+    private readonly List<string> _busyMessages = [];
+    private string _statusText = "";
+    private LogLevel _statusLevel;
+    private bool _statusSticky;
     private string? _coverKey;
 
     public static ShellView? Current => App.Window?.Shell;
@@ -71,13 +73,13 @@ public sealed partial class ShellView : UserControl
         _p.Notify += Notify;
         Covers.Invalidated += OnCoversInvalidated;
 
-        SeekSlider.AddHandler(PointerPressedEvent, new PointerEventHandler((_, _) => _seeking = true), true);
-        SeekSlider.AddHandler(PointerReleasedEvent, new PointerEventHandler((_, _) => EndSeek()), true);
-        SeekSlider.AddHandler(PointerCaptureLostEvent, new PointerEventHandler((_, _) => EndSeek()), true);
 
-        AddAccelerators();
+
+        SeekSlider.Committed += value => _p.SeekTo((ulong)value);
+        SeekSlider.DragCanceled += SyncProgress;
         PreviewKeyDown += Shell_PreviewKeyDown;
         PreviewKeyUp += Shell_PreviewKeyUp;
+
         SyncBar();
         Loaded += (_, _) => ReportStartup();
     }
@@ -134,8 +136,11 @@ public sealed partial class ShellView : UserControl
 
     private void RemoveTab(TabViewItem tab)
     {
-        if (!Tabs.TabItems.Contains(tab))
+        var index = Tabs.TabItems.IndexOf(tab);
+        if (index < 0)
             return;
+        if (ReferenceEquals(Tabs.SelectedItem, tab) && Tabs.TabItems.Count > 1)
+            Tabs.SelectedItem = Tabs.TabItems[index > 0 ? index - 1 : 1];
         (tab.Content as ITabPage)?.OnClosed();
         Tabs.TabItems.Remove(tab);
         if (_lastSelected == tab)
@@ -265,7 +270,11 @@ public sealed partial class ShellView : UserControl
             Notify(L.F("msg.already_in_playlist", pl.Name), LogLevel.Info);
             return;
         }
-        var st = CoreApi.Library.SavePlaylist(pl.Name, [.. ids, .. added], pl.CoverArt);
+        if (AppSettings.Current.AddTracksToPlaylistEnd)
+            ids.AddRange(added);
+        else
+            ids.InsertRange(0, added);
+        var st = CoreApi.Library.SavePlaylist(pl.Name, ids, pl.CoverArt);
         if (st != IdxStatus.Ok)
         {
             Notify(L.F("msg.playlist_save_failed", CoreApi.Describe(st)), LogLevel.Error);
@@ -301,6 +310,10 @@ public sealed partial class ShellView : UserControl
 
     public void OpenOrphans() => Open(OrphansKey, L.T("tab.orphans"), "", () => new OrphansPage());
 
+    internal void OpenSyncItemDetails(SyncTransferRow row) =>
+        Open($"sync-item:{row.Item.Kind}:{row.Item.TrackId}:{row.Item.Name}", row.Name,
+            row.IsPlaylist ? "" : "", () => new SyncItemDetailsPage(row));
+
     public void OpenSync() => Open(SyncKey, L.T("tab.sync"), "", () => new SyncPage());
 
     // ───────────────────────── messages ─────────────────────────
@@ -309,45 +322,76 @@ public sealed partial class ShellView : UserControl
 
     public void Notify(string text, LogLevel level, bool sticky)
     {
-        Toast.Severity = level switch
-        {
-            LogLevel.Error => InfoBarSeverity.Error,
-            LogLevel.Warn => InfoBarSeverity.Warning,
-            LogLevel.Ok => InfoBarSeverity.Success,
-            _ => InfoBarSeverity.Informational,
-        };
-        Toast.Message = text;
-        Toast.IsOpen = true;
-        _toastUntil = sticky ? DateTime.MaxValue : DateTime.UtcNow + (level >= LogLevel.Warn ? ToastLong : ToastShort);
+        _statusText = text;
+        _statusLevel = level;
+        _statusSticky = sticky;
+        _statusUntil = sticky ? DateTime.MaxValue : DateTime.UtcNow + (level >= LogLevel.Warn ? StatusLong : StatusShort);
+        UpdateVolumeStatus();
     }
 
-    /// called by the window timer.
+    private void UpdateVolumeStatus()
+    {
+        if (!_statusSticky && _busyMessages.Count > 0)
+            VolumeSlider.SetStatus(_busyMessages[^1], LogLevel.Info);
+        else
+            VolumeSlider.SetStatus(_statusText, _statusLevel);
+    }
+
     public void OnTick()
     {
-        if (Toast.IsOpen && DateTime.UtcNow > _toastUntil)
-            Toast.IsOpen = false;
+        if (DateTime.UtcNow <= _statusUntil)
+            return;
+        _statusUntil = DateTime.MaxValue;
+        _statusText = "";
+        UpdateVolumeStatus();
     }
 
-    /// runs a long core operation off the UI thread with a busy bar.
     public async Task<T> RunBusyAsync<T>(string text, Func<T> f)
     {
-        _busy++;
-        BusyBar.Message = text;
-        BusyBar.IsOpen = true;
+        _busyMessages.Add(text);
+        BusyIndicator.Visibility = Visibility.Visible;
+        BusyIndicator.IsActive = true;
+        UpdateVolumeStatus();
         try
         {
             return await CoreApi.RunLong(f);
         }
         finally
         {
-            if (--_busy == 0)
-                BusyBar.IsOpen = false;
+            _busyMessages.Remove(text);
+            if (_busyMessages.Count == 0)
+            {
+                BusyIndicator.IsActive = false;
+                BusyIndicator.Visibility = Visibility.Collapsed;
+            }
+            UpdateVolumeStatus();
         }
     }
 
     // ───────────────────────── library actions ─────────────────────────
 
     /// re-reads the library after a db change and syncs the queue.
+    public void RemovePlaylistTracks(string name, IReadOnlySet<long> ids)
+    {
+        if (ids.Count == 0 || Library.Instance.Find(name) is not { } playlist)
+            return;
+        var remaining = playlist.Tracks.Where(t => t.Id is not { } id || !ids.Contains(id)).ToList();
+        var removed = playlist.Count - remaining.Count;
+        if (removed == 0)
+            return;
+
+        var st = CoreApi.Library.SavePlaylist(name, remaining.Select(t => t.Id).OfType<long>().ToList(), playlist.CoverArt);
+        if (st != IdxStatus.Ok)
+        {
+            Notify(L.F("msg.playlist_save_failed", CoreApi.Describe(st)), LogLevel.Error);
+            return;
+        }
+
+        _p.PlaylistTracksRemoved(name, ids, remaining);
+        ReloadLibrary();
+        Notify(L.F("msg.removed_from_playlist", removed, name), LogLevel.Ok);
+    }
+
     public void ReloadLibrary()
     {
         if (!Library.Instance.Reload())
@@ -365,6 +409,8 @@ public sealed partial class ShellView : UserControl
 
     public Task IndexMusicDirAsync() => IndexDirAsync(AppSettings.Current.MusicDir);
 
+    private static bool _indexing;
+
     public async Task IndexDirAsync(string dir)
     {
         if (!RequireCore())
@@ -374,12 +420,24 @@ public sealed partial class ShellView : UserControl
             Notify(L.F("msg.dir_missing", dir), LogLevel.Warn);
             return;
         }
-        var st = await RunBusyAsync(L.F("busy.indexing", dir), () => CoreApi.Library.IndexDir(dir));
-        ReloadLibrary();
-        if (st == IdxStatus.Ok)
-            Notify(L.F("msg.indexed", dir, Library.Instance.Pool.Count), LogLevel.Ok);
-        else
-            Notify(L.F("msg.index_failed", CoreApi.Describe(st)), LogLevel.Error);
+        if (_indexing)
+            return;
+        _indexing = true;
+        try
+        {
+            var pool = Library.Instance.Pool;
+            var result = await RunBusyAsync(L.F("busy.indexing", dir), () => MusicIndexer.Index(dir, pool));
+            if (result.Changed)
+                ReloadLibrary();
+            if (result.Success)
+                Notify(L.F("msg.indexed", dir, Library.Instance.Pool.Count), LogLevel.Ok);
+            else
+                Notify(L.F("msg.index_failed", CoreApi.Describe(IdxStatus.IndexFailed)), LogLevel.Error);
+        }
+        finally
+        {
+            _indexing = false;
+        }
     }
 
     public async Task ScanFolderAsync()
@@ -462,18 +520,39 @@ public sealed partial class ShellView : UserControl
 
     // ───────────────────────── menu ─────────────────────────
 
-    private void Menu_Import(object sender, RoutedEventArgs e) => OpenImport();
-    private void Menu_Export(object sender, RoutedEventArgs e) => OpenExport();
-    private void Menu_Sync(object sender, RoutedEventArgs e) => OpenSync();
-    private void Menu_Orphans(object sender, RoutedEventArgs e) => OpenOrphans();
-    private void Menu_NewPlaylist(object sender, RoutedEventArgs e) => OpenPlaylistEditor(null);
-    private async void Menu_AddFiles(object sender, RoutedEventArgs e) => await AddFilesAsync();
-    private async void Menu_ScanFolder(object sender, RoutedEventArgs e) => await ScanFolderAsync();
-    private async void Menu_Rescan(object sender, RoutedEventArgs e) => await IndexMusicDirAsync();
-    private async void Menu_RemoveInvalid(object sender, RoutedEventArgs e) => await RemoveInvalidAsync();
-    private void Menu_Settings(object sender, RoutedEventArgs e) => OpenSettings();
-    private void Menu_Log(object sender, RoutedEventArgs e) => OpenLog();
-    private void Menu_Exit(object sender, RoutedEventArgs e) => App.Window?.Close();
+    internal void OpenModTab(Mods.Tab tab) =>
+        Open($"mod:{tab.Index}:{tab.Path}", tab.Title, "", () => new ModTabPage(tab));
+
+    private void Menu_Click(object sender, RoutedEventArgs e)
+    {
+        List<Ui.Item?> items =
+        [
+            new(L.T("tab.playlists"), "", () =>
+                Open(PlaylistsKey, L.T("tab.playlists"), "", () => new PlaylistsPage(), closable: false)),
+            new(L.T("menu.orphans"), "", OpenOrphans),
+            new(L.T("menu.new_playlist"), "", () => OpenPlaylistEditor(null)),
+            null,
+            new(L.T("menu.sync"), "", OpenSync),
+            new(L.T("menu.import"), "", OpenImport),
+            new(L.T("menu.export"), "", () => OpenExport()),
+            null,
+            new(L.T("menu.settings"), "", OpenSettings),
+            new(L.T("tab.mods"), "", () => Open("mods", L.T("tab.mods"), "", () => new ModsPage())),
+            new(L.T("menu.log"), "", OpenLog),
+            new(L.T("tab.about"), "", () => Open("about", L.T("tab.about"), "", () => new AboutPage())),
+        ];
+        var mods = Mods.List().SelectMany(Mods.Tabs)
+            .Select(tab => new Ui.Item(tab.Title, "", () => OpenModTab(tab)))
+            .Concat(Ui.ModActions(0, 0)).ToList();
+        if (mods.Count != 0)
+        {
+            items.Add(null);
+            items.AddRange(mods);
+        }
+        var menu = Ui.Menu([.. items]);
+        menu.Placement = FlyoutPlacementMode.BottomEdgeAlignedRight;
+        menu.ShowAt(MenuButton);
+    }
 
     // ───────────────────────── player events ─────────────────────────
 
@@ -518,10 +597,11 @@ public sealed partial class ShellView : UserControl
     private void SyncBar()
     {
         var cur = _p.Current?.Track;
+        Waves.SetTrack(cur?.Title);
         BarTitle.Text = cur?.Title ?? L.T("bar.nothing");
-        BarArtists.Text = cur?.ArtistsLine ?? "";
+        BarArtists.Text = cur?.ArtistsLine ?? L.T("bar.nothing_hint");
         NowButton.IsEnabled = cur is not null;
-        foreach (var b in new Control[] { PrevButton, BackButton, PlayButton, ForwardButton, NextButton, StopButton, SeekSlider })
+        foreach (var b in new Control[] { PrevButton, PlayButton, NextButton, SeekSlider })
             b.IsEnabled = _p.IsActive;
         PlayGlyph.Glyph = _p.IsPaused ? "" : "";
         ShuffleButton.IsChecked = _p.Shuffle;
@@ -560,14 +640,14 @@ public sealed partial class ShellView : UserControl
 
     private void SyncProgress()
     {
-        DurText.Text = Format.Duration(_p.Duration);
-        if (_seeking)
+        Waves.SetPlaying(_p.IsActive && !_p.IsPaused);
+        if (SeekSlider.IsDragging)
             return;
         _syncing = true;
         SeekSlider.Maximum = Math.Max(1, _p.Duration);
         SeekSlider.Value = Math.Min(_p.Position, SeekSlider.Maximum);
         _syncing = false;
-        PosText.Text = Format.Duration(_p.Position);
+        PosText.Text = _p.IsActive ? ProgressText(_p.Position) : "";
     }
 
     private void SyncVolume()
@@ -576,7 +656,6 @@ public sealed partial class ShellView : UserControl
         _syncing = true;
         VolumeSlider.Value = pct;
         _syncing = false;
-        VolumeText.Text = $"{pct}%";
         VolumeGlyph.Glyph = pct switch { 0 => "", < 34 => "", < 67 => "", _ => "" };
     }
 
@@ -584,18 +663,10 @@ public sealed partial class ShellView : UserControl
     {
         if (_syncing)
             return;
-        PosText.Text = Format.Duration((ulong)e.NewValue);
+        PosText.Text = ProgressText((ulong)e.NewValue);
         // keyboard changes seek right away, a pointer drag — on release.
-        if (!_seeking)
+        if (!SeekSlider.IsDragging)
             _p.SeekTo((ulong)e.NewValue);
-    }
-
-    private void EndSeek()
-    {
-        if (!_seeking)
-            return;
-        _seeking = false;
-        _p.SeekTo((ulong)SeekSlider.Value);
     }
 
     private void VolumeSlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
@@ -603,23 +674,26 @@ public sealed partial class ShellView : UserControl
         if (_syncing)
             return;
         _p.RequestMasterVolume((float)(e.NewValue / 100));
-        VolumeText.Text = $"{Math.Round(e.NewValue)}%";
     }
 
-    private void VolumeSlider_PointerWheelChanged(object sender, PointerRoutedEventArgs e)
+    private string ProgressText(ulong position) => $"{Format.Duration(position)} / {Format.Duration(_p.Duration)}";
+
+    private float _unmutedVolume = 1;
+    private void Mute_Click(object sender, RoutedEventArgs e)
     {
-        var delta = e.GetCurrentPoint(VolumeSlider).Properties.MouseWheelDelta;
-        VolumeSlider.Value = Math.Clamp(VolumeSlider.Value + Math.Sign(delta) * 5, 0, 100);
-        e.Handled = true;
+        if (_p.MasterVolume > 0)
+        {
+            _unmutedVolume = _p.MasterVolume;
+            _p.RequestMasterVolume(0);
+        }
+        else
+            _p.RequestMasterVolume(_unmutedVolume);
     }
 
     private void NowButton_Click(object sender, RoutedEventArgs e) => OpenSong();
     private void Play_Click(object sender, RoutedEventArgs e) => _p.TogglePause();
     private void Prev_Click(object sender, RoutedEventArgs e) => _p.Prev();
     private void Next_Click(object sender, RoutedEventArgs e) => _p.Next();
-    private void Back_Click(object sender, RoutedEventArgs e) => _p.SeekBy(-AppSettings.Current.SeekStep);
-    private void Forward_Click(object sender, RoutedEventArgs e) => _p.SeekBy(AppSettings.Current.SeekStep);
-    private void Stop_Click(object sender, RoutedEventArgs e) => _p.Stop();
     private void Shuffle_Click(object sender, RoutedEventArgs e) => _p.Shuffle = ShuffleButton.IsChecked == true;
 
     private void Repeat_Click(object sender, RoutedEventArgs e) =>
@@ -632,68 +706,86 @@ public sealed partial class ShellView : UserControl
 
     // ───────────────────────── keyboard ─────────────────────────
 
-    private void AddAccelerators()
-    {
-        void Add(VirtualKey key, VirtualKeyModifiers mods, Action action)
-        {
-            var acc = new KeyboardAccelerator { Key = key, Modifiers = mods };
-            acc.Invoked += (_, args) =>
-            {
-                action();
-                args.Handled = true;
-            };
-            KeyboardAccelerators.Add(acc);
-        }
+    private VirtualKey? _handledKey;
+    internal Action<ShortcutBinding?>? CaptureShortcut { get; set; }
 
-        // the accelerators live on the whole shell: without this WinUI shows
-        // their keys ("Ctrl+Space") as a tooltip wherever the pointer rests.
-        KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;
-
-        const VirtualKeyModifiers ctrl = VirtualKeyModifiers.Control;
-        const VirtualKeyModifiers ctrlShift = VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift;
-        Add(VirtualKey.Space, ctrl, _p.TogglePause);
-        Add(VirtualKey.Right, ctrl, _p.Next);
-        Add(VirtualKey.Left, ctrl, _p.Prev);
-        Add(VirtualKey.Right, ctrlShift, () => _p.SeekBy(AppSettings.Current.SeekStep));
-        Add(VirtualKey.Left, ctrlShift, () => _p.SeekBy(-AppSettings.Current.SeekStep));
-        Add(VirtualKey.Up, ctrl, () => _p.RequestMasterVolume(_p.MasterVolume + 0.05f));
-        Add(VirtualKey.Down, ctrl, () => _p.RequestMasterVolume(_p.MasterVolume - 0.05f));
-        Add(VirtualKey.W, ctrl, () =>
-        {
-            if (Tabs.SelectedItem is TabViewItem tab)
-                CloseRequested(tab);
-        });
-        Add(VirtualKey.L, ctrl, OpenLog);
-        Add(VirtualKey.I, ctrl, OpenImport);
-        Add(VirtualKey.E, ctrl, () => OpenExport());
-        Add(VirtualKey.N, ctrl, () => OpenPlaylistEditor(null));
-    }
-
-    /// plain Space anywhere in the window — play / pause, before the focused
-    /// control (a button, a list) takes it; text fields keep typing spaces.
-    /// Dialogs and menus are popups outside the shell and aren't affected.
     private void Shell_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
-        if (!IsPlainSpace(e))
+        if (CaptureShortcut is { } capture)
+        {
+            e.Handled = true;
+            if (e.Key is VirtualKey.Control or VirtualKey.Menu or VirtualKey.Shift or
+                VirtualKey.LeftWindows or VirtualKey.RightWindows)
+                return;
+            CaptureShortcut = null;
+            _handledKey = e.Key;
+            capture(e.Key == VirtualKey.Escape ? null : Shortcuts.Read(e));
             return;
-        if (!e.KeyStatus.WasKeyDown)
-            _p.TogglePause();
-        e.Handled = true;
+        }
+        var pressed = Shortcuts.Read(e);
+        var inText = e.OriginalSource is TextBox or PasswordBox or RichEditBox or AutoSuggestBox;
+        foreach (var entry in Shortcuts.Entries)
+        {
+            var binding = Shortcuts.Get(entry);
+            if (!binding.Enabled || binding.Key != pressed.Key || binding.Modifiers != pressed.Modifiers ||
+                (inText && !entry.InText))
+                continue;
+            if (e.KeyStatus.WasKeyDown && entry.Id is not ("volume_up" or "volume_down" or "track_volume_up" or "track_volume_down" or "seek_forward" or "seek_back"))
+            {
+                e.Handled = true;
+                return;
+            }
+            if (!RunShortcut(entry.Id))
+                return;
+            _handledKey = e.Key;
+            e.Handled = true;
+            return;
+        }
     }
 
-    /// the key up too: a focused button clicks on it otherwise.
     private void Shell_PreviewKeyUp(object sender, KeyRoutedEventArgs e)
     {
-        if (IsPlainSpace(e))
+        if (_handledKey == e.Key)
+        {
+            _handledKey = null;
             e.Handled = true;
+        }
+
     }
 
-    private bool IsPlainSpace(KeyRoutedEventArgs e) =>
-        e.Key == VirtualKey.Space
-        && _p.Current is not null
-        && e.OriginalSource is not (TextBox or PasswordBox or RichEditBox or AutoSuggestBox)
-        && !Down(VirtualKey.Control) && !Down(VirtualKey.Shift) && !Down(VirtualKey.Menu);
+    private bool RunShortcut(string id)
+    {
+        var s = AppSettings.Current;
+        switch (id)
+        {
+            case "play" when _p.IsActive: _p.TogglePause(); break;
+            case "volume_up": _p.RequestMasterVolume(_p.MasterVolume + (float)(s.VolumeStep / 100)); break;
+            case "volume_down": _p.RequestMasterVolume(_p.MasterVolume - (float)(s.VolumeStep / 100)); break;
+            case "next" when _p.IsActive: _p.Next(); break;
+            case "previous" when _p.IsActive: _p.Prev(); break;
+            case "track_volume_up" when _p.Current is { } current:
+                _p.RequestTrackVolume(current.Track, _p.TrackVolume + (float)(s.TrackVolumeStep / 100)); break;
+            case "track_volume_down" when _p.Current is { } current:
+                _p.RequestTrackVolume(current.Track, _p.TrackVolume - (float)(s.TrackVolumeStep / 100)); break;
+            case "seek_forward" when _p.IsActive: _p.SeekBy(s.SeekStep); break;
+            case "seek_back" when _p.IsActive: _p.SeekBy(-s.SeekStep); break;
+            case "save" when Tabs.SelectedItem is TabViewItem { Content: ITabPage page }: page.SaveChanges(); break;
+            case "close_tab" when Tabs.SelectedItem is TabViewItem tab: CloseRequested(tab); break;
+            case "next_tab": CycleTabs(1); break;
+            case "previous_tab": CycleTabs(-1); break;
+            case "new_playlist": OpenPlaylistEditor(null); break;
+            case "reindex" when Tabs.SelectedItem is TabViewItem { Tag: PlaylistsKey }: _ = IndexMusicDirAsync(); break;
+            case "settings": OpenSettings(); break;
+            case "quit": App.Window?.Close(); break;
+            default: return false;
+        }
+        return true;
+    }
 
-    private static bool Down(VirtualKey key) =>
-        InputKeyboardSource.GetKeyStateForCurrentThread(key).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+    private void CycleTabs(int delta)
+    {
+        var count = Tabs.TabItems.Count;
+        if (count > 0)
+            Tabs.SelectedIndex = (Tabs.SelectedIndex + delta + count) % count;
+    }
 }

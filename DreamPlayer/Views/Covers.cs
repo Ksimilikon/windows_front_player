@@ -121,11 +121,12 @@ public static class Covers
         Thumb($"{Key(t)}|{px}", () => FetchThumbAsync(t), px, t.Title);
 
     /// a list thumbnail of a playlist: its cover file, else its first song.
-    public static Task<BitmapImage?> ThumbAsync(PlaylistView pl, int px)
+    public static async Task<BitmapImage?> ThumbAsync(PlaylistView pl, int px)
     {
-        if (pl.CoverArt is { } file)
-            return Thumb($"{Key(pl)}|{px}", () => ReadFileAsync(file), px, pl.DisplayName);
-        return pl.Tracks.Count > 0 ? ThumbAsync(pl.Tracks[0], px) : Task.FromResult<BitmapImage?>(null);
+        if (pl.CoverArt is { } file &&
+            await Thumb($"{Key(pl)}|{px}", () => ReadFileAsync(file), px, pl.DisplayName) is { } cover)
+            return cover;
+        return pl.Tracks.Count > 0 ? await ThumbAsync(pl.Tracks[0], px) : null;
     }
 
     private static Task<BitmapImage?> Thumb(string key, Func<Task<byte[]?>> fetch, int px, string what)
@@ -182,7 +183,7 @@ public static class Covers
         }
     });
 
-    private static async Task<BitmapImage?> DecodeAsync(byte[]? bytes, int decodeSize, string what)
+    internal static async Task<BitmapImage?> DecodeAsync(byte[]? bytes, int decodeSize, string what)
     {
         if (bytes is null || bytes.Length == 0)
             return null;
@@ -238,7 +239,7 @@ public sealed partial class CoverThumb : UserControl
         _placeholder = new FontIcon { FontSize = 16, Foreground = Ui.Muted };
         Content = new Border
         {
-            CornerRadius = new CornerRadius(4),
+            CornerRadius = new CornerRadius(0),
             Background = Ui.Res("DpSurface2"),
             Child = new Grid { Children = { _placeholder, _image } },
         };

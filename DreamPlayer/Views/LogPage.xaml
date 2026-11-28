@@ -64,10 +64,10 @@
                                 <ColumnDefinition Width="64" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
-                            <TextBlock Text="{x:Bind TimeText}" FontFamily="{StaticResource DpMono}" FontSize="12" Foreground="{StaticResource DpTextMuted}" />
-                            <TextBlock Grid.Column="1" Text="{x:Bind LevelText}" FontFamily="{StaticResource DpMono}" FontSize="12" Foreground="{x:Bind views:Ui.LevelBrush(Level)}" />
-                            <TextBlock Grid.Column="2" Text="{x:Bind Area}" FontFamily="{StaticResource DpMono}" FontSize="12" Foreground="{StaticResource DpTextMuted}" />
-                            <TextBlock Grid.Column="3" Text="{x:Bind Text}" FontFamily="{StaticResource DpMono}" FontSize="12" TextWrapping="Wrap" Foreground="{x:Bind views:Ui.LevelBrush(Level)}" />
+                            <TextBlock Text="{x:Bind TimeText}" FontFamily="{StaticResource DpMono}" FontSize="{Binding Scale, Source={StaticResource DpFontSettings}, Converter={StaticResource DpFontSettings}, ConverterParameter=13}" Foreground="{StaticResource DpTextMuted}" />
+                            <TextBlock Grid.Column="1" Text="{x:Bind LevelText}" FontFamily="{StaticResource DpMono}" FontSize="{Binding Scale, Source={StaticResource DpFontSettings}, Converter={StaticResource DpFontSettings}, ConverterParameter=13}" Foreground="{x:Bind views:Ui.LevelBrush(Level)}" />
+                            <TextBlock Grid.Column="2" Text="{x:Bind Area}" FontFamily="{StaticResource DpMono}" FontSize="{Binding Scale, Source={StaticResource DpFontSettings}, Converter={StaticResource DpFontSettings}, ConverterParameter=13}" Foreground="{StaticResource DpTextMuted}" />
+                            <TextBlock Grid.Column="3" Text="{x:Bind Text}" FontFamily="{StaticResource DpMono}" FontSize="{Binding Scale, Source={StaticResource DpFontSettings}, Converter={StaticResource DpFontSettings}, ConverterParameter=13}" TextWrapping="Wrap" Foreground="{x:Bind views:Ui.LevelBrush(Level)}" />
                         </Grid>
                     </DataTemplate>
                 </ListView.ItemTemplate>

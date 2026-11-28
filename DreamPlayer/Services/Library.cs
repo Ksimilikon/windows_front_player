@@ -15,6 +15,7 @@ public sealed class PlaylistView
     public string? CoverArt { get; init; }
     public ulong? CreatedAt { get; init; }
     public ulong? UpdatedAt { get; init; }
+    public long? DisplayOrder { get; init; }
 
     public int Count => Tracks.Count;
     public string DisplayName => IsPool ? L.T("lib.all_songs") : Name;
@@ -92,6 +93,7 @@ public sealed class Library
                 CoverArt = info.CoverArt,
                 CreatedAt = info.CreatedAt,
                 UpdatedAt = info.UpdatedAt,
+                DisplayOrder = info.DisplayOrder,
             });
         }
         Pool = pool;

@@ -32,10 +32,15 @@ public sealed class SyncWorker
 
     private readonly CancellationTokenSource _cancel = new();
     private readonly Report _report;
+    private readonly Action<string, LogLevel, IReadOnlyList<CoreApi.SyncItem>>? _reportTransfer;
     private readonly HashSet<string> _written = new(StringComparer.OrdinalIgnoreCase);
     private bool _changed;
 
-    private SyncWorker(Report report) => _report = report;
+    private SyncWorker(Report report, Action<string, LogLevel, IReadOnlyList<CoreApi.SyncItem>>? reportTransfer)
+    {
+        _report = report;
+        _reportTransfer = reportTransfer;
+    }
 
     public Task<SyncResult> Completion { get; private set; } =
         Task.FromResult(new SyncResult(false, false, new HashSet<string>()));
@@ -46,14 +51,15 @@ public sealed class SyncWorker
     public static bool AnyRunning => _active is { Running: true };
 
     /// starts a worker; `null` — another one is running (reported).
-    public static SyncWorker? Start(SyncTarget target, SyncMode mode, string saveTo, Report report)
+    public static SyncWorker? Start(SyncTarget target, SyncMode mode, string saveTo, Report report,
+        Action<string, LogLevel, IReadOnlyList<CoreApi.SyncItem>>? reportTransfer = null)
     {
         if (AnyRunning)
         {
             report(L.T("sync.already_running"), LogLevel.Warn);
             return null;
         }
-        var w = new SyncWorker(report);
+        var w = new SyncWorker(report, reportTransfer);
         _active = w;
         w.Completion = Task.Run(() => w.RunAsync(target, mode, saveTo));
         return w;
@@ -168,6 +174,8 @@ public sealed class SyncWorker
                 }
                 while (s.PollEvent() is { } ev)
                 {
+                    foreach (var item in ev.Items)
+                        CoreLog.Info("sync", $"{ev.Kind} · {item.Kind} · {item.Name ?? item.TrackId?.ToString()}");
                     switch (ev.Kind)
                     {
                         case SyncEventKind.Import:
@@ -181,7 +189,17 @@ public sealed class SyncWorker
                             break;
                     }
                     if (Describe(ev) is { } msg)
-                        Log(msg.Text, msg.Level);
+                    {
+                        if (ev.Items.Count > 0 && _reportTransfer is { } reportTransfer)
+                        {
+                            CoreLog.Write(msg.Level, A, msg.Text);
+                            reportTransfer(msg.Text, msg.Level, ev.Items);
+                        }
+                        else
+                        {
+                            Log(msg.Text, msg.Level);
+                        }
+                    }
                 }
                 if (s.Finished)
                     return complete;

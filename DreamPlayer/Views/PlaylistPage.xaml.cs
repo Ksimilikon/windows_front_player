@@ -21,7 +21,13 @@ public sealed partial class PlaylistPage : UserControl, ITabPage
         _pool = pl.IsPool;
         _name = pl.Name;
         Tracks.SetPlaylist(pl);
-        Tracks.Starting += () => ShellView.Current?.BecomeNowPlaying(this);
+        Tracks.Starting += () =>
+        {
+            if (!_pool && AppSettings.Current.ClosePlayedPlaylist)
+                ShellView.Current?.BecomeNowPlaying(this);
+            else
+                ShellView.Current?.OpenNowPlaying();
+        };
         _lib.Changed += OnLibraryChanged;
     }
 

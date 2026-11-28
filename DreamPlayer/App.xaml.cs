@@ -46,7 +46,8 @@ public partial class App : Application
     {
         UI = DispatcherQueue.GetForCurrentThread();
         AppSettings.Load(Path.Combine(LocalDir, "frontend.json"));
-        L.Language = AppSettings.Current.Language;
+        L.Language = L.ResolveLanguage(AppSettings.Current.Language);
+        Views.Appearance.Apply();
         CoreLog.Init(a => UI.TryEnqueue(() => a()));
         CoreLog.Verbose = AppSettings.Current.VerboseLog;
 
@@ -78,6 +79,7 @@ public partial class App : Application
         }
         if (!CoreApi.Initialized)
             return;
+        Mods.Initialize();
         Player.Instance.Init();
         Library.Instance.Reload();
     }

@@ -24,7 +24,7 @@
             x:Name="AddressBox"
             Header="{x:Bind local:L.T('conn.address')}"
             PlaceholderText="192.168.1.5:47800" />
-        <NumberBox
+        <NumberBox FontFamily="{StaticResource DpBodyFont}" FontSize="{Binding Scale, Source={StaticResource DpFontSettings}, Converter={StaticResource DpFontSettings}, ConverterParameter=15}"
             x:Name="PortBox"
             Header="{x:Bind local:L.T('conn.port')}"
             Minimum="1"

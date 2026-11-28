@@ -19,8 +19,8 @@
         </Grid.ColumnDefinitions>
 
         <StackPanel Spacing="14">
-            <TextBlock Text="{x:Bind local:L.T('import.title')}" FontSize="22" FontWeight="SemiBold" />
-            <TextBlock Text="{x:Bind local:L.T('import.hint')}" Style="{StaticResource DpMuted}" TextWrapping="Wrap" FontSize="13" />
+            <TextBlock Text="{x:Bind local:L.T('import.title')}" FontSize="{Binding Scale, Source={StaticResource DpFontSettings}, Converter={StaticResource DpFontSettings}, ConverterParameter=23}" FontWeight="SemiBold" />
+            <TextBlock Text="{x:Bind local:L.T('import.hint')}" Style="{StaticResource DpMuted}" TextWrapping="Wrap" FontSize="{Binding Scale, Source={StaticResource DpFontSettings}, Converter={StaticResource DpFontSettings}, ConverterParameter=14}" />
 
             <Grid ColumnSpacing="4">
                 <Grid.ColumnDefinitions>

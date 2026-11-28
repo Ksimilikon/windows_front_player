@@ -83,14 +83,15 @@ public sealed partial class NowPlayingPage : UserControl, ITabPage
 
     private List<TrackItem> Selected() => Queue.SelectedItems.OfType<TrackItem>().ToList();
 
-    private async void RemoveFromPlaylist(TrackItem item)
+    private async void RemoveFromPlaylist(TrackItem item, string playlistName)
     {
-        if (!await Ui.ConfirmAsync(XamlRoot, L.T("confirm.remove_from_playlist_title"),
-                L.F("confirm.remove_from_playlist_text", Ui.TrackLine(item.Track), _p.PlaylistName),
+        if (XamlRoot is not { } root || item.Track.Id is not { } id)
+            return;
+        if (!await Ui.ConfirmAsync(root, L.T("confirm.remove_from_playlist_title"),
+                L.F("confirm.remove_from_playlist_text", Ui.TrackLine(item.Track), playlistName),
                 L.T("common.remove"), destructive: true))
             return;
-        if (_p.RemoveFromPlaylist(item))
-            ShellView.Current?.Notify(L.F("msg.removed_from_playlist", 1, _p.PlaylistName), LogLevel.Ok);
+        ShellView.Current?.RemovePlaylistTracks(playlistName, new HashSet<long> { id });
     }
 
     // ───────────────────────── events ─────────────────────────
@@ -98,6 +99,12 @@ public sealed partial class NowPlayingPage : UserControl, ITabPage
     private void Search_TextChanged(object sender, TextChangedEventArgs e) => ApplyFilter();
     private void ScrollToCurrent_Click(object sender, RoutedEventArgs e) => ScrollToCurrent();
     private void Revert_Click(object sender, RoutedEventArgs e) => _p.RevertOrder();
+    public void SaveChanges()
+    {
+        if (!_p.FromPool && _p.OrderDirty)
+            _p.SaveOrder();
+    }
+
     private void SaveOrder_Click(object sender, RoutedEventArgs e) => _p.SaveOrder();
 
     private void Edit_Click(object sender, RoutedEventArgs e)
@@ -106,9 +113,9 @@ public sealed partial class NowPlayingPage : UserControl, ITabPage
             ShellView.Current?.OpenPlaylistEditor(Library.Instance.Find(_p.PlaylistName));
     }
 
-    private void Queue_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
+    private void Queue_ItemClick(object sender, ItemClickEventArgs e)
     {
-        if (Ui.TappedItem<TrackItem>(e) is { } item)
+        if (!Ui.IsSelectionModifierDown() && e.ClickedItem is TrackItem item)
             _p.PlayItem(item);
     }
 
@@ -138,6 +145,7 @@ public sealed partial class NowPlayingPage : UserControl, ITabPage
         var many = selected.Count > 1;
         var t = item.Track;
         var last = _p.Queue.Count - 1;
+        var playlistName = _p.PlaylistName;
         Ui.ShowMenu(Ui.Menu(
             new(L.T("track.play"), "", () => _p.PlayItem(item)),
             new(L.T("track.play_next"), "", () => _p.MoveAfterCurrent(item), !many && item != _p.Current),
@@ -152,7 +160,7 @@ public sealed partial class NowPlayingPage : UserControl, ITabPage
             null,
             new(many ? L.F("track.remove_from_queue_n", selected.Count) : L.T("track.remove_from_queue"),
                 "", () => selected.ForEach(_p.RemoveFromQueue)),
-            new(L.T("track.remove_from_playlist"), "", () => RemoveFromPlaylist(item),
-                !many && !_p.FromPool, Destructive: true)), Queue, e);
+            new(L.T("track.remove_from_playlist"), "", () => RemoveFromPlaylist(item, playlistName),
+                !many && !_p.FromPool && t.Id is not null, Destructive: true)), Queue, e);
     }
 }

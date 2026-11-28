@@ -42,6 +42,7 @@ public sealed partial class PlaylistEditorPage : UserControl, ITabPage
     {
         InitializeComponent();
         _original = pl;
+        DeletePlaylistButton.Visibility = Ui.Visible(pl is not null);
         NameBox.Text = pl?.Name ?? "";
         CoverBox.Text = pl?.CoverArt ?? "";
         foreach (var t in pl?.Tracks ?? [])
@@ -67,7 +68,13 @@ public sealed partial class PlaylistEditorPage : UserControl, ITabPage
 
     // ───────────────────────── views ─────────────────────────
 
-    private void OnLibraryChanged() => RebuildPool();
+    private void OnLibraryChanged()
+    {
+        if (_original is { } pl && !Library.Instance.Exists(pl.Name))
+            DispatcherQueue.TryEnqueue(() => ShellView.Current?.CloseTab(this));
+        else
+            RebuildPool();
+    }
 
     private void RebuildPool()
     {
@@ -193,6 +200,21 @@ public sealed partial class PlaylistEditorPage : UserControl, ITabPage
 
     private void ClearCover_Click(object sender, RoutedEventArgs e) => CoverBox.Text = "";
     private void Cancel_Click(object sender, RoutedEventArgs e) => ShellView.Current?.CloseTab(this);
+    private void Preview_Click(object sender, RoutedEventArgs e)
+    {
+        if (_assembled.Count > 0)
+            Player.Instance.StartTransient(_assembled.ToList(), string.IsNullOrWhiteSpace(NameBox.Text)
+                ? L.T("tab.new_playlist") : NameBox.Text.Trim());
+    }
+
+    private void DeletePlaylist_Click(object sender, RoutedEventArgs e)
+    {
+        if (_original is { } playlist)
+            PlaylistTracksView.Delete(playlist, XamlRoot);
+    }
+
+    public void SaveChanges() => Save();
+
     private void Save_Click(object sender, RoutedEventArgs e) => Save();
 
     private void RemoveSelected_Click(object sender, RoutedEventArgs e) => RemoveSelected();

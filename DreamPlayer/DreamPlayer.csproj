@@ -14,7 +14,7 @@
     <RootNamespace>DreamPlayer</RootNamespace>
     <AssemblyName>DreamPlayer</AssemblyName>
     <!-- app and installer version (scripts\build-installer.ps1) -->
-    <Version>0.22</Version>
+    <Version>0.23</Version>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <Platforms>x64</Platforms>
     <Platform Condition="'$(Platform)' == '' or '$(Platform)' == 'AnyCPU'">x64</Platform>
@@ -38,16 +38,15 @@
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0" />
   </ItemGroup>
 
-  <!--
-    core library: dream_player.dll. Looked up in this order (override with
-    -p:CoreDll=path\to\dream_player.dll):
-      1. native MSVC build:   rs_dream_player\target\release
-      2. cross build (Linux): rs_dream_player\target\x86_64-pc-windows-gnu\release
-  -->
+  <ItemGroup>
+    <Content Include="Assets\Fonts\*" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\LICENSE" Link="Assets\LICENSE-app.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- Build the core from the sibling repository with scripts/build-core.ps1. -->
   <PropertyGroup>
-    <CoreRepo>$(MSBuildThisFileDirectory)..\..\rs_dream_player\target</CoreRepo>
-    <CoreDll Condition="'$(CoreDll)' == '' and Exists('$(CoreRepo)\release\dream_player.dll')">$(CoreRepo)\release\dream_player.dll</CoreDll>
-    <CoreDll Condition="'$(CoreDll)' == '' and Exists('$(CoreRepo)\x86_64-pc-windows-gnu\release\dream_player.dll')">$(CoreRepo)\x86_64-pc-windows-gnu\release\dream_player.dll</CoreDll>
+    <CoreBuildDll>$(MSBuildThisFileDirectory)..\.core-build\target\release\dream_player.dll</CoreBuildDll>
+    <CoreDll Condition="'$(CoreDll)' == '' and Exists('$(CoreBuildDll)')">$(CoreBuildDll)</CoreDll>
   </PropertyGroup>
   <ItemGroup Condition="'$(CoreDll)' != ''">
     <None Include="$(CoreDll)" Link="dream_player.dll" CopyToOutputDirectory="PreserveNewest" Visible="false" />

@@ -13,6 +13,7 @@ namespace DreamPlayer.Views;
 public sealed partial class ConnectionPicker : UserControl
 {
     private static readonly TransportKind[] Kinds = Enum.GetValues<TransportKind>();
+    private bool _initialized;
     private bool _btLoaded;
     private bool _usbLoaded;
 
@@ -26,6 +27,8 @@ public sealed partial class ConnectionPicker : UserControl
         AddressBox.Text = s.SyncAddress;
         BtBox.Text = s.SyncBtDevice ?? "";
         KindBox.SelectedIndex = Math.Max(0, Array.IndexOf(Kinds, s.SyncTransport));
+        _initialized = true;
+        Sync();
     }
 
     private TransportKind Kind => Kinds[Math.Max(0, KindBox.SelectedIndex)];
@@ -34,6 +37,8 @@ public sealed partial class ConnectionPicker : UserControl
 
     private void Sync()
     {
+        if (!_initialized)
+            return;
         var k = Kind;
         AddressBox.Visibility = Ui.Visible(k == TransportKind.TcpConnect);
         PortBox.Visibility = Ui.Visible(k is TransportKind.TcpListen or TransportKind.AdbConnect or TransportKind.AdbListen);
@@ -125,7 +130,7 @@ public sealed partial class ConnectionPicker : UserControl
 
     private void PortBox_ValueChanged(NumberBox sender, NumberBoxValueChangedEventArgs args)
     {
-        if (Kind == TransportKind.TcpListen)
+        if (_initialized && Kind == TransportKind.TcpListen)
             Sync();
     }
 

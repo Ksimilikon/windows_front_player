@@ -15,13 +15,16 @@ namespace DreamPlayer.Views;
 
 public sealed partial class SyncPage : UserControl, ITabPage
 {
-    private readonly ObservableCollection<LogEntry> _messages = [];
+    private readonly ObservableCollection<SyncLogRow> _messages = [];
     private SyncWorker? _worker;
+    private bool _loaded;
 
     public SyncPage()
     {
         InitializeComponent();
         Messages.ItemsSource = _messages;
+        _loaded = true;
+        Library.Instance.Changed += RefreshTransfers;
         OwnKey.Text = CoreApi.Initialized && CoreApi.Con.PubKey() is { } key
             ? Format.Fingerprint(key)
             : L.T("sync.own_key_unavailable");
@@ -30,13 +33,59 @@ public sealed partial class SyncPage : UserControl, ITabPage
         ReloadPaired();
     }
 
-    public void OnClosed() => _worker?.Cancel();
-
-    private void Report(string text, LogLevel level) => DispatcherQueue.TryEnqueue(() =>
+    public void OnClosed()
     {
-        _messages.Add(new LogEntry(DateTime.Now, level, "sync", text));
-        Messages.ScrollIntoView(_messages[^1]);
-    });
+        _loaded = false;
+        _worker?.Cancel();
+        Library.Instance.Changed -= RefreshTransfers;
+    }
+
+    private void Report(string text, LogLevel level) => PostMessage(text, level, []);
+
+    private void ReportTransfer(string text, LogLevel level, IReadOnlyList<CoreApi.SyncItem> items) =>
+        PostMessage(text, level, items);
+
+    private void PostMessage(string text, LogLevel level, IReadOnlyList<CoreApi.SyncItem> items)
+    {
+        var time = DateTime.Now;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!_loaded)
+                return;
+            var rows = items.Select(item => new SyncTransferRow(item)).ToArray();
+            if (rows.Length != 0)
+                RefreshTransfers(rows);
+            var message = new SyncLogRow(new LogEntry(time, level, "sync", text), rows);
+            _messages.Add(message);
+            Messages.ScrollIntoView(message);
+        });
+    }
+
+    private void RefreshTransfers() => RefreshTransfers(_messages.SelectMany(entry => entry.Items));
+
+    private static void RefreshTransfers(IEnumerable<SyncTransferRow> rows)
+    {
+        var library = Library.Instance;
+        var tracks = library.Pool.Where(track => track.Id.HasValue).ToDictionary(track => track.Id!.Value);
+        var playlists = library.Playlists.Where(playlist => !playlist.IsPool)
+            .ToDictionary(playlist => playlist.Name, StringComparer.Ordinal);
+        foreach (var row in rows)
+            row.Refresh(tracks, playlists);
+    }
+
+    private void TransferItem_Click(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is not SyncTransferRow row || ShellView.Current is not { } shell)
+            return;
+        var library = Library.Instance;
+        if (row.Item.Kind == CoreApi.SyncItemKind.Playlist && row.Item.Name is { } name &&
+            library.Find(name) is { } playlist)
+            shell.OpenPlaylist(playlist);
+        else if (!row.IsPlaylist && row.Item.TrackId is { } id && library.TrackById(id) is { } track)
+            shell.OpenSong(track);
+        else
+            shell.OpenSyncItemDetails(row);
+    }
 
     private void ReloadPaired()
     {
@@ -68,14 +117,15 @@ public sealed partial class SyncPage : UserControl, ITabPage
             Report(error ?? "", LogLevel.Warn);
             return;
         }
-        var worker = SyncWorker.Start(target, new SyncMode.Sync(), AppSettings.Current.MusicDir, Report);
+        var worker = SyncWorker.Start(target, new SyncMode.Sync(), AppSettings.Current.MusicDir, Report, ReportTransfer);
         if (worker is null)
             return;
         _worker = worker;
         SetRunning(true);
         try
         {
-            await ShellView.Current!.FinishSyncAsync(worker);
+            if (ShellView.Current is { } shell)
+                await shell.FinishSyncAsync(worker);
         }
         finally
         {
@@ -127,9 +177,18 @@ public sealed partial class SyncPage : UserControl, ITabPage
 
     private void Reload_Click(object sender, RoutedEventArgs e) => ReloadPaired();
 
-    private async void SaveLog_Click(object sender, RoutedEventArgs e) => await Ui.SaveLogAsync(_messages, "dream_player_sync");
+    private async void SaveLog_Click(object sender, RoutedEventArgs e)
+    {
+        var rows = _messages.SelectMany(row => new[] { row.Entry }.Concat(row.Items.Select(item =>
+            row.Entry with { Text = "  " + item })));
+        await Ui.SaveLogAsync(rows, "dream_player_sync");
+    }
 
-    private void PairedList_SelectionChanged(object sender, SelectionChangedEventArgs e) => SyncButtons();
+    private void PairedList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loaded)
+            SyncButtons();
+    }
 
     private async void Rename_Click(object sender, RoutedEventArgs e)
     {

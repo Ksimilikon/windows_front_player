@@ -24,27 +24,29 @@
 
             <!-- sync -->
             <Border Style="{StaticResource DpPane}">
-                <ScrollViewer>
-                    <StackPanel Spacing="12" Padding="0,0,12,0">
-                        <TextBlock Text="{x:Bind local:L.T('sync.title')}" FontSize="22" FontWeight="SemiBold" />
-                        <TextBlock Text="{x:Bind local:L.T('sync.hint')}" Style="{StaticResource DpMuted}" TextWrapping="Wrap" TextTrimming="None" FontSize="13" />
-                        <StackPanel>
-                            <TextBlock Text="{x:Bind local:L.T('sync.own_key')}" Style="{StaticResource DpMuted}" />
-                            <TextBlock x:Name="OwnKey" FontFamily="{StaticResource DpMono}" IsTextSelectionEnabled="True" />
+                <Grid RowDefinitions="*,Auto">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <StackPanel Spacing="12" Padding="0,0,12,0">
+                            <TextBlock Text="{x:Bind local:L.T('sync.title')}" FontSize="{Binding Scale, Source={StaticResource DpFontSettings}, Converter={StaticResource DpFontSettings}, ConverterParameter=23}" FontWeight="SemiBold" />
+                            <TextBlock Text="{x:Bind local:L.T('sync.hint')}" Style="{StaticResource DpMuted}" TextWrapping="Wrap" TextTrimming="None" FontSize="{Binding Scale, Source={StaticResource DpFontSettings}, Converter={StaticResource DpFontSettings}, ConverterParameter=14}" />
+                            <StackPanel>
+                                <TextBlock Text="{x:Bind local:L.T('sync.own_key')}" Style="{StaticResource DpMuted}" />
+                                <TextBlock x:Name="OwnKey" FontFamily="{StaticResource DpMono}" IsTextSelectionEnabled="True" />
+                            </StackPanel>
+                            <views:ConnectionPicker x:Name="Connection" />
                         </StackPanel>
-                        <views:ConnectionPicker x:Name="Connection" />
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <Button x:Name="StartButton" Style="{StaticResource AccentButtonStyle}" Click="Start_Click">
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <FontIcon Glyph="&#xE895;" FontSize="14" />
-                                    <TextBlock Text="{x:Bind local:L.T('sync.start')}" />
-                                </StackPanel>
-                            </Button>
-                            <Button x:Name="CancelButton" Content="{x:Bind local:L.T('common.cancel')}" Click="Cancel_Click" IsEnabled="False" />
-                            <ProgressRing x:Name="Progress" IsActive="False" Width="20" Height="20" />
-                        </StackPanel>
+                    </ScrollViewer>
+                    <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="8" Margin="0,8,0,0">
+                        <Button x:Name="StartButton" Style="{StaticResource AccentButtonStyle}" Click="Start_Click">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon Glyph="&#xE895;" FontSize="14" />
+                                <TextBlock Text="{x:Bind local:L.T('sync.start')}" />
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="CancelButton" Content="{x:Bind local:L.T('common.cancel')}" Click="Cancel_Click" IsEnabled="False" />
+                        <ProgressRing x:Name="Progress" IsActive="False" Width="20" Height="20" />
                     </StackPanel>
-                </ScrollViewer>
+                </Grid>
             </Border>
 
             <!-- paired devices -->
@@ -115,21 +117,48 @@
                         <FontIcon Glyph="&#xE74E;" FontSize="14" />
                     </Button>
                 </Grid>
-                <ListView x:Name="Messages" Grid.Row="1" SelectionMode="None">
+                <ListView x:Name="Messages" Grid.Row="1" SelectionMode="None"
+                          ItemContainerStyle="{StaticResource DpPlainRow}">
                     <ListView.ItemTemplate>
-                        <DataTemplate x:DataType="svc:LogEntry">
-                            <Grid ColumnSpacing="8">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Text="{x:Bind TimeText}" FontFamily="{StaticResource DpMono}" Style="{StaticResource DpMuted}" VerticalAlignment="Top" Margin="0,2,0,0" />
-                                <TextBlock
-                                    Grid.Column="1"
-                                    Text="{x:Bind Text}"
-                                    TextWrapping="Wrap"
-                                    IsTextSelectionEnabled="True"
-                                    Foreground="{x:Bind views:Ui.LevelBrush(Level)}" />
+                        <DataTemplate x:DataType="views:SyncLogRow">
+                            <Grid>
+                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8" Padding="8,4"
+                                      Visibility="{x:Bind views:Ui.Hidden(HasItems)}">
+                                    <TextBlock Text="{x:Bind Entry.TimeText}" FontFamily="{StaticResource DpMono}"
+                                               Style="{StaticResource DpMuted}" VerticalAlignment="Top" />
+                                    <TextBlock Grid.Column="1" Text="{x:Bind Entry.Text}" TextWrapping="Wrap"
+                                               IsTextSelectionEnabled="True" Foreground="{x:Bind views:Ui.LevelBrush(Entry.Level)}" />
+                                </Grid>
+                                <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                          CornerRadius="0" Visibility="{x:Bind views:Ui.Visible(HasItems)}">
+                                    <Expander.Header>
+                                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                            <TextBlock Text="{x:Bind Entry.TimeText}" FontFamily="{StaticResource DpMono}"
+                                                       Style="{StaticResource DpMuted}" />
+                                            <TextBlock Grid.Column="1" Text="{x:Bind Entry.Text}" TextWrapping="Wrap"
+                                                       Foreground="{x:Bind views:Ui.LevelBrush(Entry.Level)}" />
+                                        </Grid>
+                                    </Expander.Header>
+                                    <ListView ItemsSource="{x:Bind Items}" MaxHeight="300" IsItemClickEnabled="True"
+                                              ItemClick="TransferItem_Click" SelectionMode="None"
+                                              ItemContainerStyle="{StaticResource DpPlainRow}">
+                                        <ListView.ItemTemplate>
+                                            <DataTemplate x:DataType="views:SyncTransferRow">
+                                                <Grid Padding="10,4" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                                                    <views:CoverThumb Width="38" Height="38"
+                                                                      Track="{x:Bind Track, Mode=OneWay}"
+                                                                      Playlist="{x:Bind Playlist, Mode=OneWay}" />
+                                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                        <TextBlock Text="{x:Bind Name, Mode=OneWay}" TextTrimming="CharacterEllipsis" />
+                                                        <TextBlock Text="{x:Bind Kind}" Style="{StaticResource DpMuted}" />
+                                                    </StackPanel>
+                                                    <FontIcon Grid.Column="2" Glyph="&#xE8A7;" FontSize="12"
+                                                              Foreground="{StaticResource DpTextMuted}" />
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ListView.ItemTemplate>
+                                    </ListView>
+                                </Expander>
                             </Grid>
                         </DataTemplate>
                     </ListView.ItemTemplate>

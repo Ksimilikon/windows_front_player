@@ -14,7 +14,7 @@
             </Grid.ColumnDefinitions>
 
             <StackPanel Spacing="14">
-                <TextBlock x:Name="Heading" FontSize="22" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                <TextBlock x:Name="Heading" FontSize="{Binding Scale, Source={StaticResource DpFontSettings}, Converter={StaticResource DpFontSettings}, ConverterParameter=23}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
                 <TextBox x:Name="TitleBox" Header="{x:Bind local:L.T('meta.title')}" />
                 <TextBox x:Name="ArtistsBox" Header="{x:Bind local:L.T('meta.artists')}" PlaceholderText="{x:Bind local:L.T('editor.comma_hint')}" />
                 <TextBox x:Name="AlbumBox" Header="{x:Bind local:L.T('meta.album')}" />

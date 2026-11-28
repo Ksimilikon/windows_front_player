@@ -5,15 +5,11 @@
 
 ## Сборка (Windows)
 
-1. Ядро (рядом, `..\rs_dream_player`):
-   - на Windows: `.\scripts\build-core.ps1` (по умолчанию `origin/main`, `-Ref <ветка>` — другая).
-     В ядре есть файлы `con.rs`, а `CON` — зарезервированное имя Windows, поэтому
-     обычный checkout на Windows их не содержит и не собирается. Скрипт выгружает ref
-     из git во временную папку (`%LOCALAPPDATA%\DreamPlayer\core-build`), сохраняет
-     `con.rs` как `con_win.rs` с `#[path]`, собирает `cargo build --release` и кладёт DLL в
-     `rs_dream_player\target\release\dream_player.dll` (прежняя — `.bak`). Сам репозиторий
-     ядра не меняется;
-   - или кросс-сборка с Linux: `cargo build --release --target x86_64-pc-windows-gnu`.
+1. Ядро (рядом, `..\rs_dream_player`): `.\scripts\build-core.ps1`.
+   Скрипт собирает локальный ref `origin/main` (проверено на `4ee6e66`) из копии в
+   `.core-build`. Файлы `con.rs` переименовываются в копии для совместимости с Windows.
+   Сборка включает функцию Cargo `modding` для загрузки Windows-модов из DLL.
+   Готовая DLL лежит в `.core-build\target\release\dream_player.dll`.
 2. Фронтенд: `dotnet build DreamPlayer -c Release` (или открыть в Visual Studio 2022
    с workload «WinUI application development»). DLL ядра копируется к exe
    автоматически; другой путь — `-p:CoreDll=path\to\dream_player.dll`.

@@ -69,7 +69,7 @@ public sealed record PlaylistInfo(
     IReadOnlyList<long> TrackIds,
     string? CoverArt,
     ulong? CreatedAt,
-    ulong? UpdatedAt)
+    ulong? UpdatedAt, long? DisplayOrder)
 {
     internal static unsafe PlaylistInfo FromFfi(in FFIPlaylist p)
     {
@@ -81,7 +81,7 @@ public sealed record PlaylistInfo(
             ids,
             Native.Str(p.CoverArt),
             p.HasCreatedAt != 0 ? p.CreatedAt : null,
-            p.HasUpdatedAt != 0 ? p.UpdatedAt : null);
+            p.HasUpdatedAt != 0 ? p.UpdatedAt : null, p.HasDisplayOrder != 0 ? p.DisplayOrder : null);
     }
 }
 

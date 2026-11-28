@@ -24,7 +24,7 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <StackPanel>
-                    <TextBlock Text="{x:Bind local:L.T('orphans.title')}" FontSize="22" FontWeight="SemiBold" />
+                    <TextBlock Text="{x:Bind local:L.T('orphans.title')}" FontSize="{Binding Scale, Source={StaticResource DpFontSettings}, Converter={StaticResource DpFontSettings}, ConverterParameter=23}" FontWeight="SemiBold" />
                     <TextBlock x:Name="Summary" Style="{StaticResource DpMuted}" />
                 </StackPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
@@ -52,7 +52,7 @@
                 </StackPanel>
             </Grid>
 
-            <TextBlock Grid.Row="1" Text="{x:Bind local:L.T('orphans.hint')}" Style="{StaticResource DpMuted}" TextWrapping="Wrap" TextTrimming="None" FontSize="13" />
+            <TextBlock Grid.Row="1" Text="{x:Bind local:L.T('orphans.hint')}" Style="{StaticResource DpMuted}" TextWrapping="Wrap" TextTrimming="None" FontSize="{Binding Scale, Source={StaticResource DpFontSettings}, Converter={StaticResource DpFontSettings}, ConverterParameter=14}" />
 
             <Grid Grid.Row="2" ColumnSpacing="12">
                 <Grid.ColumnDefinitions>
@@ -68,7 +68,7 @@
                 Grid.Row="3"
                 SelectionMode="Extended"
                 SelectionChanged="TrackList_SelectionChanged"
-                DoubleTapped="TrackList_DoubleTapped"
+                IsItemClickEnabled="True" ItemClick="TrackList_ItemClick"
                 KeyDown="TrackList_KeyDown"
                 ContextRequested="TrackList_ContextRequested">
                 <ListView.ItemTemplate>
@@ -108,7 +108,7 @@
                                 VerticalAlignment="Center"
                                 Background="{StaticResource DpSurface2}"
                                 Visibility="{x:Bind IgnoreOrphan}">
-                                <TextBlock Text="{x:Bind local:L.T('orphans.kept_badge')}" FontSize="11" Foreground="{StaticResource DpAccent}" />
+                                <TextBlock Text="{x:Bind local:L.T('orphans.kept_badge')}" FontSize="{Binding Scale, Source={StaticResource DpFontSettings}, Converter={StaticResource DpFontSettings}, ConverterParameter=12}" Foreground="{StaticResource DpAccent}" />
                             </Border>
                             <TextBlock Grid.Column="4" Text="{x:Bind DurationText}" VerticalAlignment="Center" HorizontalAlignment="Right" Style="{StaticResource DpMuted}" />
                         </Grid>
@@ -121,7 +121,7 @@
                 HorizontalAlignment="Center"
                 VerticalAlignment="Center"
                 Style="{StaticResource DpMuted}"
-                FontSize="14" />
+                FontSize="{Binding Scale, Source={StaticResource DpFontSettings}, Converter={StaticResource DpFontSettings}, ConverterParameter=15}" />
         </Grid>
     </Border>
 </UserControl>

@@ -23,7 +23,7 @@
             <Border Style="{StaticResource DpPane}">
                 <ScrollViewer>
                 <StackPanel Spacing="12" Padding="0,0,12,0">
-                    <TextBlock Text="{x:Bind local:L.T('export.title')}" FontSize="22" FontWeight="SemiBold" />
+                    <TextBlock Text="{x:Bind local:L.T('export.title')}" FontSize="{Binding Scale, Source={StaticResource DpFontSettings}, Converter={StaticResource DpFontSettings}, ConverterParameter=23}" FontWeight="SemiBold" />
                     <RadioButtons x:Name="ModeBox" Header="{x:Bind local:L.T('export.what')}" SelectionChanged="ModeBox_SelectionChanged" />
                     <ToggleSwitch x:Name="AudioSwitch" Header="{x:Bind local:L.T('export.audio')}" />
                     <ToggleSwitch x:Name="NamesSwitch" Header="{x:Bind local:L.T('export.names')}" />
@@ -115,7 +115,7 @@
                     TextAlignment="Center"
                     MaxWidth="420"
                     Style="{StaticResource DpMuted}"
-                    FontSize="14" />
+                    FontSize="{Binding Scale, Source={StaticResource DpFontSettings}, Converter={StaticResource DpFontSettings}, ConverterParameter=15}" />
             </Grid>
         </Border>
     </Grid>

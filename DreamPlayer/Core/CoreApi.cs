@@ -12,10 +12,8 @@ namespace DreamPlayer.Core;
 
 public static unsafe class CoreApi
 {
-    /// packet format version the frontend writes (`codec::Version::V0_13`:
-    /// deleted playlists; songs with their dates, db metadata and covers;
-    /// playlist entry ids and removed entries, so an import merges playlists).
-    public const uint PacketVersion = 4;
+    /// Latest supported export packet format (codec v0.14).
+    public const uint PacketVersion = 5;
 
     /// a non-null pointer for an empty C string array (0 elements are read).
     private static readonly nint* EmptyList = (nint*)NativeMemory.AllocZeroed((nuint)sizeof(nint));
@@ -114,6 +112,20 @@ public static unsafe class CoreApi
 
     public static InitStatus Init(string cache, string config, string data, string music)
     {
+        var dll = Path.Combine(AppContext.BaseDirectory, "dream_player.dll");
+        var handle = NativeLibrary.Load(dll);
+        try
+        {
+            Mods.Detect(handle);
+            if (!NativeLibrary.TryGetExport(handle, "idx_set_playlist_display_order", out _) ||
+                !NativeLibrary.TryGetExport(handle, "sync_poll_event_details", out _))
+                throw new EntryPointNotFoundException("Rebuild dream_player.dll with scripts/build-core.ps1.");
+        }
+        finally
+        {
+            NativeLibrary.Free(handle);
+        }
+
         // works before `init` and is missing in cores with the old (status-less)
         // ABI: such a core throws EntryPointNotFoundException here, before an
         // `init` with a mismatched signature is called.
@@ -466,6 +478,10 @@ public static unsafe class CoreApi
 
     // ───────────────────────── device pairing (con) ─────────────────────────
 
+    public static IdxStatus SetPlaylistDisplayOrder(string name, long order) =>
+        Run("idx", $"idx_set_playlist_display_order({Q(name)}, {order})",
+            () => Native.IdxSetPlaylistDisplayOrder(name, order));
+
     public static class Con
     {
         private const string A = "con";
@@ -528,9 +544,12 @@ public static unsafe class CoreApi
 
     // ───────────────────────── library sync (sync) ─────────────────────────
 
+    public enum SyncItemKind : uint { Song = 1, SongMetadata, Playlist, DeletedPlaylist }
+    public readonly record struct SyncItem(SyncItemKind Kind, long? TrackId, string? Name);
+
     /// a session event (a copy of `FFISyncEvent`).
     public readonly record struct SyncEvent(
-        SyncEventKind Kind, WireStatus Status, bool ByPeer, long PairedId, uint Songs, uint Playlists);
+        SyncEventKind Kind, WireStatus Status, bool ByPeer, long PairedId, uint Songs, uint Playlists, IReadOnlyList<SyncItem> Items);
 
     /// one file of a received data portion: points into the session memory.
     public sealed class SyncFile
@@ -631,11 +650,16 @@ public static unsafe class CoreApi
         {
             var s = S;
             FFISyncEvent ev = default;
-            var st = Run(A, "sync_poll_event()", () => Native.SyncPollEvent(s, out ev), quiet: true);
+            FFIStringList details = default;
+            var st = Run(A, "sync_poll_event_details()", () => Native.SyncPollEvent(s, out ev, out details), quiet: true);
             if (st != SyncStatus.Ok || ev.Kind == SyncEventKind.None)
                 return null;
             CoreLog.Debug(A, $"event {ev.Kind} status={ev.Status} by_peer={ev.ByPeer != 0} paired={ev.PairedId} songs={ev.Songs} playlists={ev.Playlists}");
-            return new SyncEvent(ev.Kind, ev.Status, ev.ByPeer != 0, ev.PairedId, ev.Songs, ev.Playlists);
+            var items = new SyncItem[checked((int)details.Len)];
+            var native = (FFISyncItem*)details.Ptr;
+            for (var i = 0; i < items.Length; i++)
+                items[i] = new(native[i].Kind, native[i].TrackId != 0 ? native[i].TrackId : null, Native.Str(native[i].Name));
+            return new SyncEvent(ev.Kind, ev.Status, ev.ByPeer != 0, ev.PairedId, ev.Songs, ev.Playlists, items);
         }
 
         /// the session is over (`Done` or `Failed`).

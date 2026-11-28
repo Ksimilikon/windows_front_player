@@ -147,7 +147,7 @@ public sealed partial class Player : ObservableObject
     // ───────────────────────── queue ─────────────────────────
 
     /// starts `tracks` (in this order) of playlist `pl` from `start`.
-    public void Start(PlaylistView pl, IReadOnlyList<Track> tracks, int start)
+    public void Start(PlaylistView pl, IReadOnlyList<Track> tracks, int start, string? queueName = null)
     {
         if (tracks.Count == 0)
         {
@@ -162,12 +162,33 @@ public sealed partial class Player : ObservableObject
         _suppressQueueEvents = false;
         _originalOrder = [.. tracks];
         Renumber();
-        PlaylistName = pl.IsPool ? pl.DisplayName : pl.Name;
+        PlaylistName = queueName ?? pl.DisplayName;
         FromPool = pl.IsPool;
         OrderDirty = false;
         IsActive = true;
         ResetShufflePass();
         PlayItem(Queue[Math.Clamp(start, 0, Queue.Count - 1)]);
+    }
+
+    public void StartTransient(IReadOnlyList<Track> tracks, string name) =>
+        Start(new PlaylistView { Name = name, Tracks = tracks, IsPool = true }, tracks, 0, name);
+
+    public void Enqueue(IReadOnlyList<Track> tracks, string name, bool next)
+    {
+        if (tracks.Count == 0)
+            return;
+        if (Queue.Count == 0 || Current is null)
+        {
+            StartTransient(tracks, name);
+            return;
+        }
+        var index = next ? Queue.IndexOf(Current) + 1 : Queue.Count;
+        _suppressQueueEvents = true;
+        foreach (var track in tracks)
+            Queue.Insert(index++, new TrackItem(track));
+        _suppressQueueEvents = false;
+        Renumber();
+        UpdateDirty();
     }
 
     /// plays a queue item.
@@ -447,17 +468,19 @@ public sealed partial class Player : ObservableObject
         CoreLog.Info("player", $"removed from queue: \"{item.Track.Title}\"");
     }
 
-    /// removes a track from the queue AND from the playlist in the db.
-    public bool RemoveFromPlaylist(TrackItem item)
+    internal void PlaylistTracksRemoved(string name, IReadOnlySet<long> ids, List<Track> remaining)
     {
-        if (FromPool)
-            return false;
-        var saved = _originalOrder.Where(t => t.Key != item.Track.Key).ToList();
-        if (!SaveToDb(saved.Select(t => t.Id).OfType<long>().ToList()))
-            return false;
-        _originalOrder = saved;
-        RemoveFromQueue(item);
-        return true;
+        if (!IsActive || FromPool || PlaylistName != name)
+            return;
+
+        _originalOrder = remaining;
+        var current = Current;
+        var removed = Queue.Where(item => item.Track.Id is { } id && ids.Contains(id)).ToList();
+        foreach (var item in removed.Where(item => item != current))
+            RemoveFromQueue(item);
+        if (current is not null && removed.Contains(current))
+            RemoveFromQueue(current);
+        UpdateDirty();
     }
 
     /// writes the current queue order into the playlist in the db.
@@ -490,12 +513,12 @@ public sealed partial class Player : ObservableObject
     /// puts the queue back into the db order.
     public void RevertOrder()
     {
-        var byKey = Queue.ToDictionary(i => i.Track.Key);
+        var byKey = Queue.GroupBy(i => i.Track.Key).ToDictionary(g => g.Key, g => new Queue<TrackItem>(g));
         _suppressQueueEvents = true;
         Queue.Clear();
         foreach (var t in _originalOrder)
         {
-            if (byKey.TryGetValue(t.Key, out var item))
+            if (byKey.TryGetValue(t.Key, out var matches) && matches.TryDequeue(out var item))
                 Queue.Add(item);
         }
         _suppressQueueEvents = false;

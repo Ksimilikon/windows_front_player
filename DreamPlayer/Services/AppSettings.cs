@@ -1,7 +1,6 @@
 // Frontend settings (not the core config — the core keeps the master volume
 // itself). Stored as JSON in `<LocalAppData>/DreamPlayer/frontend.json`.
 
-using System.Globalization;
 using System.Text.Json;
 
 namespace DreamPlayer.Services;
@@ -15,9 +14,19 @@ public enum RepeatMode
 
 public sealed class AppSettings
 {
-    /// "ru" / "en".
-    public string Language { get; set; } =
-        CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "ru" ? "ru" : "en";
+    public Dictionary<string, Views.ShortcutBinding> Shortcuts { get; set; } = new();
+    public double VolumeStep { get; set; } = 5;
+    public double TrackVolumeStep { get; set; } = 5;
+    public string Theme { get; set; } = "";
+    public List<string> ModFiles { get; set; } = [];
+    public double FontScale { get; set; } = 1;
+    public bool SystemFont { get; set; }
+    public Dictionary<string, string> Palette { get; set; } = new();
+    public bool ClosePlayedPlaylist { get; set; } = true;
+    public bool AddTracksToPlaylistEnd { get; set; }
+    public int PlaylistSort { get; set; }
+    public bool PlaylistSortDescending { get; set; }
+    public string Language { get; set; } = "auto";
 
     public string MusicDir { get; set; } = Environment.GetFolderPath(Environment.SpecialFolder.MyMusic);
     public bool Shuffle { get; set; }

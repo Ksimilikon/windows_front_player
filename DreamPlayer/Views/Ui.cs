@@ -144,14 +144,36 @@ public static class Ui
     public sealed record Item(string Text, string Glyph, Action Action, bool Enabled = true, bool Destructive = false,
         IReadOnlyList<Item?>? Sub = null);
 
+    internal static IEnumerable<Item> ModActions(uint place, ulong target)
+    {
+        foreach (var mod in Mods.List().Where(mod => mod.State == 1))
+        {
+            var actions = Mods.Actions(mod.Path, place);
+            for (var i = 0; i < actions.Length; i++)
+            {
+                var index = (uint)i;
+                yield return new(actions[i], "", () =>
+                    Mods.Report("mods_call_action", Native.ModsCallAction(mod.Path, place, index, target)));
+            }
+        }
+    }
+
     public static MenuFlyout Menu(params Item?[] items)
     {
-        var menu = new MenuFlyout();
-        AddRows(menu.Items, items);
+        var menu = new MenuFlyout { MenuFlyoutPresenterStyle = (Style)Application.Current.Resources["DpMenuPresenter"] };
+        Action? pending = null;
+        menu.Closed += (_, _) =>
+        {
+            if (pending is not { } action)
+                return;
+            pending = null;
+            App.UI.TryEnqueue(action.Invoke);
+        };
+        AddRows(menu.Items, items, action => pending = action);
         return menu;
     }
 
-    private static void AddRows(IList<MenuFlyoutItemBase> rows, IEnumerable<Item?> items)
+    private static void AddRows(IList<MenuFlyoutItemBase> rows, IEnumerable<Item?> items, Action<Action> select)
     {
         foreach (var item in items)
         {
@@ -165,23 +187,27 @@ public static class Ui
                 var group = new MenuFlyoutSubItem
                 {
                     Text = item.Text,
-                    Icon = new FontIcon { Glyph = item.Glyph },
+                    Icon = string.IsNullOrEmpty(item.Glyph) ? null : new FontIcon { Glyph = item.Glyph },
                     IsEnabled = item.Enabled,
                 };
-                AddRows(group.Items, sub);
+                group.FontFamily = Appearance.BodyFont;
+                group.SetBinding(Control.FontSizeProperty, Appearance.FontBinding(15));
+                AddRows(group.Items, sub, select);
                 rows.Add(group);
                 continue;
             }
             var row = new MenuFlyoutItem
             {
                 Text = item.Text,
-                Icon = new FontIcon { Glyph = item.Glyph },
+                Icon = string.IsNullOrEmpty(item.Glyph) ? null : new FontIcon { Glyph = item.Glyph },
                 IsEnabled = item.Enabled,
             };
+            row.FontFamily = Appearance.BodyFont;
+            row.SetBinding(Control.FontSizeProperty, Appearance.FontBinding(15));
             if (item.Destructive)
                 row.Foreground = Error;
             var action = item.Action;
-            row.Click += (_, _) => action();
+            row.Click += (_, _) => select(action);
             rows.Add(row);
         }
     }
@@ -201,6 +227,13 @@ public static class Ui
     }
 
     /// the data item under a double tap.
+    public static bool IsSelectionModifierDown()
+    {
+        const Windows.UI.Core.CoreVirtualKeyStates down = Windows.UI.Core.CoreVirtualKeyStates.Down;
+        return Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(Windows.System.VirtualKey.Control).HasFlag(down) ||
+               Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(Windows.System.VirtualKey.Shift).HasFlag(down);
+    }
+
     public static T? TappedItem<T>(Microsoft.UI.Xaml.Input.DoubleTappedRoutedEventArgs e) where T : class =>
         (e.OriginalSource as FrameworkElement)?.DataContext as T;
 

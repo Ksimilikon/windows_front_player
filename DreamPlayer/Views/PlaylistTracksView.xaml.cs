@@ -1,16 +1,18 @@
-// The tracks of one playlist (set by the host: PLAYLISTS or a playlist tab)
-// with search and sorting. Playing starts the playlist in the shown sort order
-// (search filters only the view) from the double-clicked track; `Starting`
-// lets a playlist tab turn into the playing one first.
-
 using DreamPlayer.Core;
 using DreamPlayer.Services;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
-using Windows.System;
+using Windows.ApplicationModel.DataTransfer;
+using Microsoft.UI.Xaml.Media;
 
 namespace DreamPlayer.Views;
+
+public sealed record PlaylistTrackRow(Track Track, int Index)
+{
+    public string Number => (Index + 1).ToString();
+    public override string ToString() => Track.ToString();
+}
 
 public sealed partial class PlaylistTracksView : UserControl
 {
@@ -20,9 +22,6 @@ public sealed partial class PlaylistTracksView : UserControl
     public PlaylistTracksView()
     {
         InitializeComponent();
-        foreach (var key in TrackFilter.Keys)
-            SortBox.Items.Add(new ComboBoxItem { Content = TrackFilter.Label(key), Tag = key });
-        SortBox.SelectedIndex = 0;
         Show();
     }
 
@@ -34,20 +33,7 @@ public sealed partial class PlaylistTracksView : UserControl
         Show();
     }
 
-    /// the view is a playlist tab itself: no "open in a tab" button.
-    public bool InTab
-    {
-        get => OpenTabButton.Visibility != Visibility.Visible;
-        set => OpenTabButton.Visibility = Ui.Hidden(value);
-    }
-
-    /// raised right before the playlist starts playing from this view.
     public event Action? Starting;
-
-    private SortKey Sort => SortBox.SelectedItem is ComboBoxItem { Tag: SortKey k } ? k : SortKey.Order;
-
-    /// all tracks of the playlist in the chosen order (no search filter).
-    private List<Track> Ordered(PlaylistView pl) => TrackFilter.Sort(pl.Tracks, Sort, SortDesc.IsChecked == true).ToList();
 
     private void Show()
     {
@@ -57,18 +43,19 @@ public sealed partial class PlaylistTracksView : UserControl
         PlaylistTitle.Text = pl?.DisplayName ?? "";
         PlaylistInfo.Text = pl is null
             ? ""
-            : $"{pl.CountText} · {pl.TotalDuration}" + (pl.UpdatedAt is { } u ? $" · {L.F("playlists.updated", Format.UnixDate(u))}" : "");
+            : $"{pl.CountText} · {pl.TotalDuration}";
         var editable = pl is { IsPool: false };
-        EditButton.IsEnabled = editable;
-        DeleteButton.IsEnabled = editable;
-        ExportButton.IsEnabled = editable;
-        OpenTabButton.IsEnabled = pl is not null;
+        TrackList.CanDragItems = editable;
+        EditButton.Visibility = Ui.Visible(editable);
+        ExportButton.Visibility = Ui.Visible(editable);
         PlayButton.IsEnabled = pl is { Count: > 0 };
         ShuffleButton.IsEnabled = pl is { Count: > 0 };
+        EnqueueButton.IsEnabled = pl is { Count: > 0 };
 
         var tracks = pl is null
             ? []
-            : Ordered(pl).Where(t => TrackFilter.Matches(t, TrackSearch.Text)).ToList();
+            : pl.Tracks.Select((track, index) => new PlaylistTrackRow(track, index))
+                .Where(row => TrackFilter.Matches(row.Track, TrackSearch.Text)).ToList();
         TrackList.ItemsSource = tracks;
         EmptyText.Text = pl switch
         {
@@ -83,24 +70,35 @@ public sealed partial class PlaylistTracksView : UserControl
 
     // ───────────────────────── actions ─────────────────────────
 
-    public void Play(PlaylistView pl, Track? from = null)
+    private void Play(PlaylistView pl, int start = 0)
     {
-        var order = Ordered(pl);
+        var order = pl.Tracks;
         if (order.Count == 0)
             return;
-        var start = from is null ? 0 : Math.Max(0, order.IndexOf(from));
+        _p.Shuffle = false;
         Starting?.Invoke();
         _p.Start(pl, order, start);
     }
 
-    public void ShufflePlay(PlaylistView pl)
+    private void ShufflePlay(PlaylistView pl)
     {
-        var order = Ordered(pl);
+        var order = pl.Tracks;
         if (order.Count == 0)
             return;
         _p.Shuffle = true;
         Starting?.Invoke();
         _p.Start(pl, order, Random.Shared.Next(order.Count));
+    }
+
+    private void Enqueue_Click(object sender, RoutedEventArgs e)
+    {
+        if (_playlist is not { Count: > 0 } playlist)
+            return;
+        var tracks = playlist.Tracks;
+        Ui.Menu(
+            new(L.T("queue.add_next"), "", () => _p.Enqueue(tracks, playlist.DisplayName, next: true)),
+            new(L.T("queue.add_end"), "", () => _p.Enqueue(tracks, playlist.DisplayName, next: false)))
+            .ShowAt((FrameworkElement)sender);
     }
 
     public static async void Delete(PlaylistView pl, XamlRoot root)
@@ -139,22 +137,6 @@ public sealed partial class PlaylistTracksView : UserControl
             failed == 0 ? LogLevel.Ok : LogLevel.Error);
     }
 
-    private static void RemoveFromPlaylist(PlaylistView pl, IReadOnlyList<Track> tracks)
-    {
-        var drop = tracks.Select(t => t.Key).ToHashSet();
-        var ids = pl.Tracks.Where(t => !drop.Contains(t.Key)).Select(t => t.Id).OfType<long>().ToList();
-        var st = CoreApi.Library.SavePlaylist(pl.Name, ids, pl.CoverArt);
-        if (st == IdxStatus.Ok)
-        {
-            ShellView.Current?.Notify(L.F("msg.removed_from_playlist", tracks.Count, pl.Name), LogLevel.Ok);
-            ShellView.Current?.ReloadLibrary();
-        }
-        else
-        {
-            ShellView.Current?.Notify(L.F("msg.playlist_save_failed", CoreApi.Describe(st)), LogLevel.Error);
-        }
-    }
-
     /// the orphan collector mark ("keep though in no playlist").
     private static void SetKeep(IReadOnlyList<Track> tracks, bool keep)
     {
@@ -169,13 +151,11 @@ public sealed partial class PlaylistTracksView : UserControl
             ShellView.Current?.Notify(L.F(keep ? "msg.kept_many" : "msg.unkept_many", ids.Count), LogLevel.Ok);
     }
 
-    private List<Track> SelectedTracks() => TrackList.SelectedItems.OfType<Track>().ToList();
+    private List<Track> SelectedTracks() => TrackList.SelectedItems.OfType<PlaylistTrackRow>().Select(row => row.Track).ToList();
 
     // ───────────────────────── events ─────────────────────────
 
     private void TrackSearch_TextChanged(object sender, TextChangedEventArgs e) => Show();
-    private void Sort_Changed(object sender, SelectionChangedEventArgs e) => Show();
-    private void SortDesc_Click(object sender, RoutedEventArgs e) => Show();
 
     private void Play_Click(object sender, RoutedEventArgs e)
     {
@@ -189,12 +169,6 @@ public sealed partial class PlaylistTracksView : UserControl
             ShufflePlay(pl);
     }
 
-    private void OpenTab_Click(object sender, RoutedEventArgs e)
-    {
-        if (_playlist is { } pl)
-            ShellView.Current?.OpenPlaylist(pl);
-    }
-
     private void Edit_Click(object sender, RoutedEventArgs e) => ShellView.Current?.OpenPlaylistEditor(_playlist);
 
     private void Export_Click(object sender, RoutedEventArgs e)
@@ -203,38 +177,80 @@ public sealed partial class PlaylistTracksView : UserControl
             ShellView.Current?.OpenExport(ExportMode.Playlists, [pl.Name]);
     }
 
-    private void Delete_Click(object sender, RoutedEventArgs e)
+    private PlaylistTrackRow? _dragged;
+
+    private void TrackList_ItemClick(object sender, ItemClickEventArgs e)
     {
-        if (_playlist is { } pl)
-            Delete(pl, XamlRoot);
+        if (_dragged is null && !Ui.IsSelectionModifierDown() &&
+            _playlist is { } pl && e.ClickedItem is PlaylistTrackRow row)
+            Play(pl, row.Index);
     }
 
-    private void TrackList_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
+    private void TrackList_DragItemsStarting(object sender, DragItemsStartingEventArgs e)
     {
-        if (_playlist is { } pl && Ui.TappedItem<Track>(e) is { } t)
-            Play(pl, t);
-    }
-
-    private void TrackList_KeyDown(object sender, KeyRoutedEventArgs e)
-    {
-        if (e.Key == VirtualKey.Enter && _playlist is { } pl && TrackList.SelectedItem is Track t)
+        _dragged = e.Items.Count == 1 ? e.Items[0] as PlaylistTrackRow : null;
+        e.Cancel = _dragged is null || _playlist is not { IsPool: false };
+        if (!e.Cancel && _dragged is { } row)
         {
-            Play(pl, t);
-            e.Handled = true;
+            e.Data.SetText(row.Track.Title);
+            e.Data.RequestedOperation = DataPackageOperation.Move;
         }
+    }
+
+    private void TrackList_DragItemsCompleted(ListViewBase sender, DragItemsCompletedEventArgs e) => _dragged = null;
+
+    private void TrackList_DragOver(object sender, DragEventArgs e) =>
+        e.AcceptedOperation = DropTarget(e) is null ? DataPackageOperation.None : DataPackageOperation.Move;
+
+    private ListViewItem? DropTarget(DragEventArgs e)
+    {
+        if (_dragged is null || _playlist is not { IsPool: false })
+            return null;
+        for (var node = e.OriginalSource as DependencyObject; node is not null; node = VisualTreeHelper.GetParent(node))
+            if (node is ListViewItem { Content: PlaylistTrackRow row } item)
+                return row.Index != _dragged.Index ? item : null;
+        return null;
+    }
+
+    private void TrackList_Drop(object sender, DragEventArgs e)
+    {
+        if (DropTarget(e) is not { Content: PlaylistTrackRow row } target ||
+            _dragged is not { } source || _playlist is not { IsPool: false } playlist ||
+            source.Index >= playlist.Tracks.Count || row.Index >= playlist.Tracks.Count)
+            return;
+        var tracks = playlist.Tracks.ToList();
+        var insertAt = row.Index + (e.GetPosition(target).Y >= target.ActualHeight / 2 ? 1 : 0);
+        if (source.Index < insertAt)
+            insertAt--;
+        if (insertAt == source.Index)
+            return;
+        tracks.RemoveAt(source.Index);
+        tracks.Insert(insertAt, source.Track);
+        var ids = tracks.Select(t => t.Id).OfType<long>().ToArray();
+        e.Handled = true;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            var status = CoreApi.Library.SavePlaylist(playlist.Name, ids, playlist.CoverArt);
+            if (status == IdxStatus.Ok)
+                ShellView.Current?.ReloadLibrary();
+            else
+                ShellView.Current?.Notify(L.F("msg.playlist_save_failed", CoreApi.Describe(status)), LogLevel.Error);
+        });
     }
 
     private void TrackList_ContextRequested(UIElement sender, ContextRequestedEventArgs e)
     {
-        if (_playlist is not { } pl || Ui.ContextItem<Track>(e) is not { } t)
+        if (_playlist is not { } pl || Ui.ContextItem<PlaylistTrackRow>(e) is not { } row)
             return;
-        if (!TrackList.SelectedItems.Contains(t))
-            TrackList.SelectedItem = t;
+        var t = row.Track;
+        if (!TrackList.SelectedItems.Contains(row))
+            TrackList.SelectedItem = row;
         var selected = SelectedTracks();
         var many = selected.Count > 1;
         var items = new List<Ui.Item?>
         {
-            new(L.T("track.play_from_here"), "", () => Play(pl, t)),
+            new(L.T("track.play_from_here"), "", () => Play(pl, row.Index)),
+            new(L.T("queue.play_next"), "", () => _p.Enqueue([t], t.Title, next: true)),
             new(L.T("track.open_song"), "", () => ShellView.Current?.OpenSong(t)),
             new(L.T("track.edit_meta"), "", () => ShellView.Current?.OpenTrackEditor(t), !many && t.Id is not null),
             new(L.T("track.show_in_folder"), "", () => Ui.ShowInFolder(t.Path), !many && t.Path is not null),
@@ -242,7 +258,7 @@ public sealed partial class PlaylistTracksView : UserControl
             ShellView.Current?.AddToPlaylistItem(selected, pl.IsPool ? null : pl.Name),
             null,
             new(many ? L.F("track.remove_from_playlist_n", selected.Count) : L.T("track.remove_from_playlist"),
-                "", () => RemoveFromPlaylist(pl, selected), !pl.IsPool, Destructive: true),
+                "", () => ShellView.Current?.RemovePlaylistTracks(pl.Name, selected.Select(track => track.Id).OfType<long>().ToHashSet()), !pl.IsPool, Destructive: true),
             new(many ? L.F("track.remove_from_library_n", selected.Count) : L.T("track.remove_from_library"),
                 "", () => RemoveFromLibrary(selected), Destructive: true),
         };
@@ -255,6 +271,15 @@ public sealed partial class PlaylistTracksView : UserControl
                 () => SetKeep(selected, !kept), selected.Any(x => x.Id is not null)));
             items.Add(new(many ? L.F("track.delete_from_device_n", selected.Count) : L.T("track.delete_from_device"),
                 "", () => _ = ShellView.Current?.DeleteFromDeviceAsync(selected), Destructive: true));
+        }
+        if (t.Id is { } id)
+        {
+            var actions = Ui.ModActions(2, (ulong)id).ToList();
+            if (actions.Count > 0)
+            {
+                items.Add(null);
+                items.AddRange(actions);
+            }
         }
         Ui.ShowMenu(Ui.Menu([.. items]), TrackList, e);
     }

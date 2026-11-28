@@ -52,8 +52,8 @@
 
             <!-- metadata -->
             <StackPanel Grid.Column="2" Spacing="4" MinWidth="280">
-                <TextBlock x:Name="TitleText" FontSize="28" FontWeight="SemiBold" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
-                <TextBlock x:Name="ArtistsText" FontSize="18" Foreground="{StaticResource DpTextMuted}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                <TextBlock x:Name="TitleText" FontSize="{Binding Scale, Source={StaticResource DpFontSettings}, Converter={StaticResource DpFontSettings}, ConverterParameter=29}" FontWeight="SemiBold" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                <TextBlock x:Name="ArtistsText" FontSize="{Binding Scale, Source={StaticResource DpFontSettings}, Converter={StaticResource DpFontSettings}, ConverterParameter=19}" Foreground="{StaticResource DpTextMuted}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
                 <Border x:Name="InvalidBar" Margin="0,8,0,0" Padding="10,6" CornerRadius="6" Background="#3A1515" Visibility="Collapsed">
                     <StackPanel Orientation="Horizontal" Spacing="8">
                         <FontIcon Glyph="&#xE783;" FontSize="14" Foreground="{StaticResource DpError}" />
@@ -67,6 +67,7 @@
                             <TextBlock Text="{x:Bind local:L.T('track.play')}" />
                         </StackPanel>
                     </Button>
+                    <Button Content="{x:Bind local:L.T('queue.play_next')}" Click="PlayNext_Click" />
                     <Button x:Name="EditButton" Click="Edit_Click">
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <FontIcon Glyph="&#xE70F;" FontSize="14" />

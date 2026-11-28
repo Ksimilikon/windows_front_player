@@ -23,7 +23,7 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <StackPanel VerticalAlignment="Center">
-                    <TextBlock x:Name="TitleText" FontSize="22" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                    <TextBlock x:Name="TitleText" FontSize="{Binding Scale, Source={StaticResource DpFontSettings}, Converter={StaticResource DpFontSettings}, ConverterParameter=23}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
                     <TextBlock x:Name="InfoText" Style="{StaticResource DpMuted}" />
                 </StackPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
@@ -55,7 +55,7 @@
                 CanReorderItems="True"
                 CanDragItems="True"
                 AllowDrop="True"
-                DoubleTapped="Queue_DoubleTapped"
+                IsItemClickEnabled="True" ItemClick="Queue_ItemClick"
                 ContextRequested="Queue_ContextRequested"
                 KeyDown="Queue_KeyDown">
                 <ListView.ItemTemplate>
